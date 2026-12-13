@@ -122,6 +122,7 @@
       border: 1px solid var(--control-line);
       border-radius: .3rem;
     }
+    .choice-search { margin-top: .35rem; }
     .filter-choices {
       margin-top: .2rem;
       max-height: 19rem;
@@ -310,17 +311,37 @@
             <details id="status-filter"><summary>All statuses</summary><div class="filter-choices"></div></details>
           </div>
           <div class="choice-filter">
-            <details id="model-filter"><summary>All models</summary><div class="filter-choices"></div></details>
+            <details id="model-filter">
+              <summary>All models</summary>
+              <label class="choice-search">Search models <input id="model-choice-search" type="search" autocomplete="off" aria-controls="model-choices"></label>
+              <div id="model-choices" class="filter-choices"></div>
+              <p class="choice-no-matches help-text" role="status" hidden>No matching models.</p>
+            </details>
             <button type="button" id="load-models">Load models</button>
           </div>
           <div class="choice-filter">
-            <details id="location-filter"><summary>All locations</summary><div class="filter-choices"></div></details>
+            <details id="location-filter">
+              <summary>All locations</summary>
+              <label class="choice-search">Search locations <input id="location-choice-search" type="search" autocomplete="off" aria-controls="location-choices"></label>
+              <div id="location-choices" class="filter-choices"></div>
+              <p class="choice-no-matches help-text" role="status" hidden>No matching locations.</p>
+            </details>
             <button type="button" id="add-filter-location">Add location</button>
           </div>
           <label>Exact serial number
             <input id="serial-filter" type="search" maxlength="128">
           </label>
           <label class="serial-check"><input id="missing-serial-filter" type="checkbox"> Missing serial number</label>
+          <div class="choice-filter" id="warranty-filter-group" hidden>
+            <details id="warranty-filter">
+              <summary>Warranty dates</summary>
+              <div class="filter-choices">
+                <label><input id="missing-warranty-start" type="checkbox"> Missing warranty start</label>
+                <label><input id="missing-warranty-end" type="checkbox"> Missing warranty end</label>
+                <p class="help-text">Select both to find computers missing both dates.</p>
+              </div>
+            </details>
+          </div>
           <label id="custom-filter-label" hidden>Additional field <select id="custom-filter"><option value="">Any</option></select></label>
           <label id="custom-filter-value-label" hidden>Exact value <span id="custom-filter-input"></span></label>
         </div>
@@ -609,6 +630,19 @@
       refreshFilterSummary(id);
     }
 
+    function filterChoiceList(picker) {
+      const search = picker.querySelector(".choice-search input");
+      if (!search) return;
+      const query = search.value.trim().toLowerCase();
+      const options = [...picker.querySelectorAll(".filter-choices label")];
+      let visible = 0;
+      for (const option of options) {
+        option.hidden = !option.textContent.toLowerCase().includes(query);
+        if (!option.hidden) visible++;
+      }
+      picker.querySelector(".choice-no-matches").hidden = !query || !options.length || visible > 0;
+    }
+
     function renderFilterChoices(id, options, selected = checkedFilters(id), emptyMessage = "No choices available.") {
       const list = byId(id).querySelector(".filter-choices");
       const active = new Set(selected);
@@ -640,6 +674,7 @@
         list.append(label);
         if (value === focusedValue && byId(id).open) input.focus({ preventScroll: true });
       }
+      filterChoiceList(byId(id));
       refreshFilterSummary(id);
     }
 
@@ -894,7 +929,9 @@
 
       function refreshModelFilter() {
         const type = byId("type-filter").value;
-        const selected = modelFilterType === type ? checkedFilters("model-filter") : [];
+        const sameType = modelFilterType === type;
+        const selected = sameType ? checkedFilters("model-filter") : [];
+        if (!sameType) byId("model-choice-search").value = "";
         modelFilterType = type;
         const models = modelLists.get(type);
         const loading = modelLoads.has(type);
@@ -1204,14 +1241,26 @@
         }
       }
 
+      function refreshWarrantyFilters() {
+        const computers = byId("type-filter").value === "Computers";
+        byId("warranty-filter-group").hidden = !computers;
+        const details = byId("warranty-filter");
+        if (!computers) details.open = false;
+        const count = details.querySelectorAll("input:checked").length;
+        details.querySelector("summary").textContent = count ? "Warranty dates (" + count + ")" : "Warranty dates";
+      }
+
       function selectedFilters() {
+        const type = byId("type-filter").value;
         return {
-          type: byId("type-filter").value,
+          type,
           statuses: checkedFilters("status-filter"),
           models: checkedFilters("model-filter"),
           locations: checkedFilters("location-filter"),
           serial: byId("serial-filter").disabled ? "" : byId("serial-filter").value.trim(),
           missingSerial: byId("missing-serial-filter").checked,
+          missingWarrantyStart: type === "Computers" && byId("missing-warranty-start").checked,
+          missingWarrantyEnd: type === "Computers" && byId("missing-warranty-end").checked,
           customIndex: byId("custom-filter").value,
           customValue: byId("custom-filter-value")?.value?.trim() ?? ""
         };
@@ -1591,6 +1640,8 @@
               && (!filters.models.length || filters.models.includes(data.Model))
               && (!filters.locations.length || filters.locations.includes(displayLocation(data.Location)))
               && (!hasSerial || data.Serial === filters.serial)
+              && (!filters.missingWarrantyStart || !dateInputValue(data["Warranty Start"]))
+              && (!filters.missingWarrantyEnd || !dateInputValue(data["Warranty End"]))
               && (customValue === null || data.Custom?.[filters.customIndex] === customValue);
           }
         };
@@ -1832,6 +1883,7 @@
             byId("missing-serial-filter").checked = byId("serial-filter").disabled = false;
             byId("custom-filter").value = "";
             refreshCustomFilter();
+            refreshWarrantyFilters();
           }
           if (!wasEditing || priorModel !== model) updateModelList(type, [model], wasEditing);
           report(wasEditing ? "Changes saved." : "Device added.");
@@ -1872,6 +1924,14 @@
         return listDevices();
       };
       byId("filters").oninput = showPendingFilters;
+      byId("warranty-filter").onchange = refreshWarrantyFilters;
+      refreshWarrantyFilters();
+      for (const input of document.querySelectorAll(".choice-search input")) {
+        input.addEventListener("input", () => filterChoiceList(input.closest("details")));
+        input.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+        });
+      }
       renderFilterChoices("status-filter", Object.entries(statuses));
       for (const filter of document.querySelectorAll(".choice-filter details")) {
         filter.addEventListener("toggle", () => {
@@ -1897,6 +1957,7 @@
         byId("custom-filter").value = "";
         refreshCustomFilter();
         refreshModelFilter();
+        refreshWarrantyFilters();
         if (!appliedFilters) rebuildTable();
       };
       byId("custom-filter").onchange = () => { refreshCustomFilterValue(true); showPendingFilters(); };
@@ -2334,11 +2395,16 @@
         clearFilterChoices("location-filter");
         clearFilterChoices("status-filter");
         clearFilterChoices("model-filter");
+        byId("model-choice-search").value = "";
+        byId("location-choice-search").value = "";
+        byId("missing-warranty-start").checked = false;
+        byId("missing-warranty-end").checked = false;
         byId("location").value = "";
         if (locationDialog.open) locationDialog.close();
         refreshLocations();
         refreshTypes();
         refreshModelFilter();
+        refreshWarrantyFilters();
         clearResults();
         form.hidden = true;
         editing = copying = null;
