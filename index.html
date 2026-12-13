@@ -1,0 +1,2405 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IT Inventory</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --text: #17212d;
+      --muted: #475569;
+      --line: #d5dde5;
+      --control-line: #748396;
+      --surface: #f6f8fa;
+      --primary: #244663;
+      --focus: #20609d;
+      --danger: #94282d;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 1.5rem clamp(1rem, 3vw, 2.25rem) 3rem;
+      color: var(--text);
+      background: #fff;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 1.75rem; line-height: 1.25; }
+    h2 { font-size: 1.2rem; line-height: 1.35; }
+    .page-header, .inventory-toolbar, .account, .results-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: .75rem 1rem;
+    }
+    .page-header { border-bottom: 1px solid var(--line); padding-bottom: 1rem; margin-bottom: 1.25rem; }
+    .account { justify-content: flex-end; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+    .inventory-toolbar { margin-bottom: 1rem; }
+    .row, .actions, .location-control {
+      display: flex;
+      align-items: end;
+      flex-wrap: wrap;
+      gap: .75rem;
+    }
+    .row { margin-bottom: .9rem; }
+    .row:empty { margin: 0; }
+    .actions { align-items: center; }
+    .location-control { gap: .5rem; min-width: 0; }
+    label { display: grid; gap: .25rem; min-width: 0; font-weight: 600; font-size: .9375rem; }
+    .row > label, .location-control > label { max-width: 100%; }
+    input, select, button { font: inherit; }
+    input:not([type="checkbox"]), select, button { min-height: 44px; }
+    input:not([type="checkbox"]), select {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      font-size: 1rem;
+      padding: .45rem .65rem;
+      color: var(--text);
+      background: #fff;
+      border: 1px solid var(--control-line);
+      border-radius: .3rem;
+    }
+    input[readonly] { background: var(--surface); }
+    input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--primary); }
+    input[type="file"] { padding: .4rem; }
+    input[type="file"]::file-selector-button { font: inherit; margin-right: .5rem; }
+    button {
+      max-width: 100%;
+      border: 1px solid var(--control-line);
+      border-radius: .3rem;
+      background: #fff;
+      color: var(--text);
+      font-weight: 600;
+      padding: .45rem .85rem;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #edf2f6; }
+    button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    button.primary:hover:not(:disabled) { background: #19364f; }
+    button:disabled { color: #596877; border-color: var(--line); background: #eef2f6; cursor: default; }
+    button.destructive { color: var(--danger); }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    .filter-panel {
+      display: flex;
+      align-items: end;
+      flex-wrap: wrap;
+      gap: .85rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: .4rem;
+      padding: 1rem;
+      margin: 0 0 1rem;
+    }
+    .filter-fields { flex: 1 1 100%; margin: 0; align-items: start; }
+    .filter-fields > .serial-check {
+      display: flex;
+      align-items: center;
+      gap: .45rem;
+      min-height: 44px;
+      padding: .25rem 0;
+      cursor: pointer;
+    }
+    .filter-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem .85rem; }
+    .help-text { color: var(--muted); font-size: .9rem; font-weight: 400; }
+    .signed-out-help { margin: 0 0 .85rem; }
+    #results-help { margin-top: .15rem; }
+    .touch-help { display: none; }
+    #import-mapping .help-text { margin-bottom: .55rem; }
+    .filter-fields > label { flex: 1 1 10.5rem; }
+    #custom-filter-label, #custom-filter-value-label { max-width: 22rem; }
+    .choice-filter { display: flex; flex: 1 1 11rem; flex-wrap: wrap; gap: .4rem; min-width: 0; align-items: start; }
+    .choice-filter details { flex: 1 1 9rem; min-width: 0; }
+    .choice-filter summary {
+      box-sizing: border-box;
+      min-height: 44px;
+      width: 100%;
+      padding: .6rem .7rem;
+      background: #fff;
+      border: 1px solid var(--control-line);
+      border-radius: .3rem;
+    }
+    .filter-choices {
+      margin-top: .2rem;
+      max-height: 19rem;
+      overflow: auto;
+      padding: .35rem;
+      background: #fff;
+      border: 1px solid var(--control-line);
+      border-radius: .3rem;
+    }
+    .filter-choices label {
+      display: flex; align-items: center; gap: .45rem; min-height: 38px; padding: .2rem;
+      overflow-wrap: anywhere; font-weight: 500; cursor: pointer;
+    }
+    .filter-choices input { flex: 0 0 auto; }
+    .filter-choices button { width: 100%; margin-bottom: .2rem; }
+    .filter-choices p { padding: 0 .35rem; }
+    .filter-status { flex-basis: 100%; color: var(--muted); font-size: .9375rem; }
+    .filter-status:empty { display: none; }
+    #device, #password-sign-in { margin-bottom: 1rem; }
+    fieldset {
+      min-width: 0;
+      margin: 0;
+      border: 1px solid var(--line);
+      border-radius: .4rem;
+      padding: .75rem 1rem 1rem;
+    }
+    legend { font-weight: 700; padding: 0 .3rem; }
+    #device-fields .row > label { flex: 1 1 10rem; }
+    #device-fields .location-control { flex: 1 1 16rem; }
+    #device-fields .location-control label { flex: 1 1 8rem; }
+    #form-status:empty, #message:empty, #setup-status:empty, #location-message:empty, #import-message:empty { margin: 0; }
+    #form-status, #message, #setup-status, #location-message, #import-message { margin: .75rem 0; }
+    #message[data-error] { color: var(--danger); }
+    .results-toolbar { align-items: start; margin-bottom: .65rem; color: var(--muted); }
+    #filter-changes { font-size: .9375rem; }
+    summary { width: fit-content; cursor: pointer; font-weight: 600; color: var(--text); padding: .4rem .25rem; }
+    #column-panel[open] { flex: 1 0 100%; }
+    #column-panel[open] p { margin: .5rem 0; }
+    #management { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: .65rem; }
+    #management form { margin-top: .8rem; }
+    .table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: .4rem; }
+    #device-table:not(:has(#results tr)) { display: none; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: .65rem .75rem; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { white-space: nowrap; }
+    th .sort-column { background: transparent; border-color: transparent; text-align: left; padding: .25rem .4rem; }
+    th[aria-sort] .sort-column { color: var(--primary); border-color: var(--control-line); }
+    tbody tr:last-child td { border-bottom: 0; }
+    thead { background: var(--surface); }
+    #device-table th, #device-table td { padding-inline: .55rem; }
+    #device-table th { white-space: normal; }
+    .device-row-actions { min-width: 7rem; }
+    .device-row-actions button { margin: .12rem .2rem .12rem 0; }
+    th[draggable="true"], #column-options li[draggable="true"] { cursor: grab; }
+    th[data-drop], #column-options li[data-drop] { outline: 2px solid var(--focus); outline-offset: -2px; }
+    #column-options, #configured-fields { padding-left: 1.4rem; }
+    #column-options li, #configured-fields li { margin-bottom: .5rem; }
+    #column-options label { display: inline-flex; align-items: center; margin-right: .6rem; }
+    #column-options li button, #configured-fields li button { margin: .15rem .3rem .15rem 0; }
+    .compact { padding-inline: .65rem; }
+    #more { margin-top: .75rem; }
+    dialog {
+      width: min(100% - 2rem, 32rem);
+      max-height: 86vh;
+      padding: 1.1rem;
+      border: 1px solid var(--control-line);
+      border-radius: .5rem;
+      color: var(--text);
+      background: #fff;
+    }
+    dialog::backdrop { background: rgb(23 33 45 / .36); }
+    dialog h2 { margin-bottom: .6rem; }
+    dialog > p { margin-bottom: .8rem; }
+    #import-dialog { width: min(100% - 2rem, 59rem); }
+    #import-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+    .import-body { min-height: 0; overflow: auto; padding: .15rem .25rem .35rem; }
+    .import-body > p:first-child { margin-bottom: .8rem; }
+    #import-dialog label { flex: 1 1 10rem; }
+    #import-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr)); }
+    #import-errors { max-height: 11rem; overflow: auto; }
+    #import-preview { margin-bottom: .75rem; }
+    .dialog-actions { padding-top: .75rem; border-top: 1px solid var(--line); }
+    [hidden] { display: none !important; }
+    @media (max-width: 520px) {
+      body { padding-top: 1rem; }
+      .page-header { margin-bottom: 1rem; }
+      .inventory-toolbar { align-items: start; }
+      .inventory-toolbar .actions { width: 100%; }
+      .filter-panel { padding: .75rem; }
+      .filter-fields { gap: .6rem; }
+      .filter-fields > label { flex-basis: 8rem; }
+      .filter-fields > .choice-filter { flex-basis: 100%; }
+      .touch-help { display: inline; }
+      .desktop-help { display: none; }
+      #device-table th { white-space: nowrap; }
+      #password-sign-in > label { flex: 1 1 100%; }
+      dialog { padding: .85rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="page-header">
+    <h1>IT Inventory</h1>
+    <div class="account">
+      <span id="identity"></span>
+      <button id="sign-out" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+  <p id="sign-in-help" class="help-text signed-out-help" hidden>Use your approved inventory account.</p>
+  <form class="row" id="password-sign-in" aria-describedby="sign-in-help" hidden>
+    <label>Email <input id="sign-in-email" type="email" autocomplete="username" required></label>
+    <label>Password <input id="sign-in-password" type="password" autocomplete="current-password" required></label>
+    <button class="primary" type="submit" id="password-submit">Sign in</button>
+  </form>
+  <p id="message" role="status" aria-live="polite">Connecting to Firebase…</p>
+
+  <main id="inventory" hidden>
+    <section aria-labelledby="inventory-heading">
+      <div class="inventory-toolbar">
+        <h2 id="inventory-heading">Devices</h2>
+        <div class="actions">
+          <button class="primary" type="button" id="add">Add device</button>
+          <button type="button" id="open-import">Import spreadsheet</button>
+        </div>
+      </div>
+
+      <form id="device" hidden>
+        <fieldset id="device-fields">
+          <legend id="form-title">Add device</legend>
+          <div class="row">
+            <label>Device type
+              <select id="device-type">
+                <option value="Computers">Computer</option>
+                <option value="Phones">Phone</option>
+                <option value="Scanners">Scanner</option>
+              </select>
+            </label>
+            <label><span>Serial number <span id="serial-optional" class="help-text" hidden>(optional)</span></span>
+              <input id="serial" maxlength="128">
+            </label>
+            <label>Model <input id="model" required maxlength="160"></label>
+            <div class="location-control">
+              <label>Location <select id="location" required><option value="">Select a location</option></select></label>
+              <button type="button" id="add-device-location">Add location</button>
+            </div>
+            <label>Status
+              <select id="status" required>
+                <option value="in_use">In use</option>
+                <option value="in_storage">In storage</option>
+                <option value="decommissioned">Decommissioned</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label id="start-label">Warranty start <input id="start" type="date" min="1900-01-01" max="9999-12-31"></label>
+            <label id="end-label">Warranty end <input id="end" type="date" min="1900-01-01" max="9999-12-31"></label>
+            <label id="retired-label" hidden>Decommissioned date <input id="retired" type="date" min="1900-01-01" max="9999-12-31"></label>
+          </div>
+          <label id="connection-label" hidden>Connection
+            <select id="connection">
+              <option>Unknown</option>
+              <option>USB</option>
+              <option>Networked</option>
+            </select>
+          </label>
+          <div class="row" id="custom-fields"></div>
+          <div class="actions">
+            <button class="primary" type="submit" id="save">Save new device</button>
+            <button type="submit" id="save-next" title="Keep the form filled for the next device">Save &amp; add next</button>
+            <button type="button" id="cancel">Cancel</button>
+          </div>
+          <p id="form-status" role="status"></p>
+        </fieldset>
+      </form>
+
+      <form class="filter-panel" id="filters" aria-label="Filter devices">
+        <div class="row filter-fields">
+          <label>Device type
+            <select id="type-filter">
+              <option value="Computers">Computers</option>
+              <option value="Phones">Phones</option>
+              <option value="Scanners">Scanners</option>
+            </select>
+          </label>
+          <div class="choice-filter">
+            <details id="status-filter"><summary>All statuses</summary><div class="filter-choices"></div></details>
+          </div>
+          <div class="choice-filter">
+            <details id="model-filter"><summary>All models</summary><div class="filter-choices"></div></details>
+            <button type="button" id="load-models">Load models</button>
+          </div>
+          <div class="choice-filter">
+            <details id="location-filter"><summary>All locations</summary><div class="filter-choices"></div></details>
+            <button type="button" id="add-filter-location">Add location</button>
+          </div>
+          <label>Exact serial number
+            <input id="serial-filter" type="search" maxlength="128">
+          </label>
+          <label class="serial-check"><input id="missing-serial-filter" type="checkbox"> Missing serial number</label>
+          <label id="custom-filter-label" hidden>Additional field <select id="custom-filter"><option value="">Any</option></select></label>
+          <label id="custom-filter-value-label" hidden>Exact value <span id="custom-filter-input"></span></label>
+        </div>
+        <div class="filter-actions">
+          <button class="primary" type="submit">Apply filters</button>
+          <p class="help-text">Pick any number of models, locations, or statuses.</p>
+        </div>
+        <p id="model-list-status" class="filter-status" role="status"></p>
+      </form>
+      <div class="results-toolbar">
+        <div>
+          <p id="list-status" role="status">Apply filters to load devices.</p>
+          <p id="filter-changes" hidden>Select Apply filters to update these results.</p>
+          <p id="results-help" class="help-text" hidden>Select a column heading to sort.<span id="results-overflow" hidden><span class="desktop-help"> Scroll sideways to see more columns.</span><span class="touch-help"> Swipe to see more columns and actions.</span></span></p>
+        </div>
+        <details id="column-panel">
+          <summary>Choose columns</summary>
+          <p>Drag or use the arrows to reorder. Uncheck a column to hide it on this browser.</p>
+          <ul id="column-options"></ul>
+        </details>
+      </div>
+      <div class="table-wrap" id="device-table" role="region" aria-label="Device results" tabindex="0">
+        <table aria-label="Device results">
+          <thead><tr id="device-columns"></tr></thead>
+          <tbody id="results"></tbody>
+        </table>
+      </div>
+      <button type="button" id="more" hidden>Load more devices</button>
+    </section>
+
+    <details id="management" hidden>
+      <summary>Manage device types and fields</summary>
+      <form id="add-type-form" class="row" hidden>
+        <label>New device type <input id="new-type-name" maxlength="60" required></label>
+        <button type="submit" id="save-type">Add device type</button>
+      </form>
+      <form id="add-field-form" class="row" hidden>
+        <label>Manage device type <select id="field-device-type"></select></label>
+        <button type="button" id="rename-type">Rename type</button>
+        <button type="button" id="restore-type" hidden>Restore previously archived type</button>
+        <label>New field name <input id="new-field-name" maxlength="60" required></label>
+        <label>Field format
+          <select id="new-field-format">
+            <option value="text">Text</option>
+            <option value="number">Number</option>
+            <option value="date">Date</option>
+            <option value="boolean">Yes or no</option>
+          </select>
+        </label>
+        <button type="submit" id="save-field">Add field</button>
+      </form>
+      <ul id="configured-fields"></ul>
+      <button type="button" id="resume-field-delete" hidden>Resume field deletion</button>
+      <div class="row" id="legacy-location-management" hidden>
+        <label>Previously archived locations <select id="manage-location"></select></label>
+        <button type="button" id="restore-location" hidden>Restore previously archived location</button>
+      </div>
+      <p id="setup-status" role="status"></p>
+    </details>
+  </main>
+
+  <dialog id="location-dialog" aria-labelledby="location-title">
+    <h2 id="location-title">Add location</h2>
+    <form id="location-form">
+      <div class="row">
+        <label>Location name <input id="location-name" maxlength="160" required></label>
+        <button class="primary" type="submit" id="save-location">Save location</button>
+        <button type="button" id="cancel-location">Cancel</button>
+      </div>
+      <p id="location-message" role="status"></p>
+    </form>
+  </dialog>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <h2 id="import-title">Import spreadsheet</h2>
+    <div class="import-body">
+      <p>Choose a file, check the column matches, then select Preview import.</p>
+      <div class="row">
+        <label>Spreadsheet <input type="file" id="import-file" accept=".xlsx,.xls,.csv"></label>
+        <label>Device type <select id="import-type"></select></label>
+        <label>Worksheet <select id="import-sheet" disabled></select></label>
+        <label>Row with column names <input id="import-header" type="number" min="1" value="1" size="5"></label>
+      </div>
+      <fieldset id="import-mapping" hidden>
+        <legend>Match spreadsheet columns</legend>
+        <p id="import-reference-help" class="help-text" hidden>Keep Import reference matched for blank serials so retries skip existing rows.</p>
+        <div id="import-columns" class="row"></div>
+        <p class="help-text">Defaults fill empty cells.</p>
+        <div class="row">
+          <label>Default location <select id="import-location"></select></label>
+          <label>Default status
+            <select id="import-status">
+              <option value="">Select a status</option>
+              <option value="in_use">In use</option>
+              <option value="in_storage">In storage</option>
+              <option value="decommissioned">Decommissioned</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+      <p id="import-message" role="status"></p>
+      <ul id="import-errors" hidden></ul>
+      <div class="table-wrap" id="import-preview" hidden>
+        <table aria-label="Rows ready to import">
+          <thead><tr id="import-preview-columns"></tr></thead>
+          <tbody id="import-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="actions dialog-actions">
+      <button type="button" id="preview-import" disabled>Preview import</button>
+      <button class="primary" type="button" id="save-import" disabled>Import ready rows</button>
+      <button type="button" id="close-import">Close</button>
+    </div>
+  </dialog>
+
+  <script type="module">
+    const firebaseConfig = {
+      "apiKey": "AIzaSyBpQukQSrNxNqJsZs3GVv_SuilnW3UtU8Y",
+      "authDomain": "it-inventory-management-11cf2.firebaseapp.com",
+      "projectId": "it-inventory-management-11cf2",
+      "appId": "1:414257978823:web:22a456d4d886b538f84de2"
+    };
+    const byId = (id) => document.getElementById(id);
+    const statuses = { in_use: "In use", in_storage: "In storage", decommissioned: "Decommissioned" };
+    const collections = ["Computers", "Phones", "Scanners"];
+    const fieldFormats = { text: "Text", number: "Number", date: "Date", boolean: "Yes or no" };
+    const builtInFields = ["serial", "serial number", "model", "location", "status", "decommissioned date", "warranty start", "warranty end", "lastupdated", "custom", "import reference"];
+    const connectionLabels = { unknown: "Unknown", usb: "USB", networked: "Networked" };
+    const typeSetup = new Map();
+    const maxCustomFields = 12;
+    const defaultLocations = ["Administration", "Corporate", "Star City Clinic", "Warren Clinic", "Dermott Clinic"];
+    const previousDermottName = "Dermot Clinic";
+    const sharedLocations = new Set();
+    const seenLocations = new Set();
+    const archivedLocations = new Set();
+    const pageSize = 50;
+    const form = byId("device");
+    const message = byId("message");
+    const inventory = byId("inventory");
+    const results = byId("results");
+    const more = byId("more");
+    const deviceTable = byId("device-table");
+    const updateOverflowHint = () => {
+      byId("results-overflow").hidden = deviceTable.scrollWidth <= deviceTable.clientWidth;
+    };
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(updateOverflowHint).observe(deviceTable);
+    let editing = null;
+    let copying = null;
+    let canManage = false;
+    let appliedFilters = null;
+    let searchState = null;
+    let sortCache = null;
+    const sortText = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+    let pendingSave = false;
+
+    function report(text, isError = false) {
+      message.textContent = text;
+      message.toggleAttribute("data-error", isError);
+    }
+
+    function errorMessage(error) {
+      switch (error.code) {
+        case "permission-denied":
+          return "Your account does not have permission for this action. Ask the inventory administrator.";
+        case "auth/unauthorized-domain":
+          return "This site is not an authorized Firebase Authentication domain. Check the setup instructions.";
+        case "auth/operation-not-allowed":
+          return "This sign-in method is not enabled for this Firebase project.";
+        case "auth/invalid-credential":
+          return "That email and password did not match. Contact your inventory administrator if you need a reset.";
+        case "unavailable":
+        case "auth/network-request-failed":
+          return "Firebase could not be reached. Check your connection and retry.";
+        default:
+          return error.message || "Something went wrong.";
+      }
+    }
+
+    const dayFormatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit"
+    });
+
+    function dateInputValue(timestamp) {
+      if (typeof timestamp?.toDate !== "function") return "";
+      const parts = Object.fromEntries(dayFormatter.formatToParts(timestamp.toDate())
+        .map(({ type, value }) => [type, value]));
+      return [parts.year.padStart(4, "0"), parts.month, parts.day].join("-");
+    }
+
+    function syncForm() {
+      const computer = byId("device-type").value === "Computers";
+      const retired = byId("status").value === "decommissioned";
+      byId("serial").required = computer;
+      byId("serial-optional").hidden = computer || byId("serial").readOnly;
+      byId("start-label").hidden = !computer;
+      byId("end-label").hidden = !computer;
+      byId("connection-label").hidden = byId("device-type").value !== "Scanners";
+      byId("retired-label").hidden = !retired;
+      byId("retired").required = retired;
+      byId("retired").disabled = !retired;
+      byId("start").disabled = !computer;
+      byId("end").disabled = !computer;
+    }
+
+    function displayLocation(name) {
+      return name === previousDermottName ? "Dermott Clinic" : name;
+    }
+
+    function refreshTypes() {
+      for (const id of ["type-filter", "device-type", "field-device-type"]) {
+        const select = byId(id);
+        const selected = select.value;
+        select.replaceChildren();
+        const types = [...collections, ...[...typeSetup.keys()].filter((key) => !collections.includes(key))];
+        const visible = types.filter((type) => id === "field-device-type" || !typeSetup.get(type)?.Archived);
+        for (const type of visible) {
+          const option = document.createElement("option");
+          option.value = type;
+          option.textContent = (typeSetup.get(type)?.Name ?? type) + (typeSetup.get(type)?.Archived ? " (archived)" : "");
+          select.append(option);
+        }
+        select.value = visible.includes(selected) ? selected : (visible[0] ?? "");
+      }
+      showConfiguredFields();
+    }
+
+    function showConfiguredFields() {
+      const setup = typeSetup.get(byId("field-device-type").value);
+      byId("restore-type").hidden = !setup?.Archived;
+      byId("resume-field-delete").hidden = !setup?.PurgeId;
+    }
+
+    function renderCustomFields(type, values = []) {
+      const target = byId("custom-fields");
+      target.replaceChildren();
+      const fields = typeSetup.get(type)?.Fields ?? [];
+      if (!fields.length && values?.length) {
+        const note = document.createElement("p");
+        note.textContent = "The saved additional fields will be preserved.";
+        target.append(note);
+      }
+      fields.forEach(({ Name, Format, Archived, Deleted }, index) => {
+        if (Archived || Deleted || isLegacyConnection(type, { Name, Format })) return;
+        const label = document.createElement("label");
+        label.textContent = Name;
+        const control = document.createElement(Format === "boolean" ? "select" : "input");
+        control.id = "custom-value-" + index;
+        if (Format === "boolean") {
+          for (const [value, text] of [["", "Not set"], ["true", "Yes"], ["false", "No"]]) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = text;
+            control.append(option);
+          }
+        } else {
+          control.type = Format;
+          if (Format === "text") control.maxLength = 300;
+          if (Format === "date") {
+            control.min = "1900-01-01";
+            control.max = "9999-12-31";
+          }
+          if (Format === "number") control.step = "any";
+        }
+        control.value = values?.[index] ?? "";
+        control.dataset.index = index;
+        label.append(control);
+        target.append(label);
+      });
+    }
+
+    const filterTitles = { "status-filter": ["status", "statuses"], "model-filter": ["model", "models"], "location-filter": ["location", "locations"] };
+
+    function checkedFilters(id) {
+      return [...byId(id).querySelectorAll("input:checked")].map(({ value }) => value).sort();
+    }
+
+    function refreshFilterSummary(id) {
+      const count = checkedFilters(id).length;
+      const [singular, plural] = filterTitles[id];
+      byId(id).querySelector("summary").textContent = count ? count + " " + (count === 1 ? singular : plural) + " selected" : "All " + plural;
+    }
+
+    function clearFilterChoices(id) {
+      for (const option of byId(id).querySelectorAll("input:checked")) option.checked = false;
+      refreshFilterSummary(id);
+    }
+
+    function renderFilterChoices(id, options, selected = checkedFilters(id), emptyMessage = "No choices available.") {
+      const list = byId(id).querySelector(".filter-choices");
+      const active = new Set(selected);
+      const focused = document.activeElement;
+      const focusedValue = list.contains(focused) ? focused.value : undefined;
+      list.replaceChildren();
+      if (options.length) {
+        const clear = document.createElement("button");
+        clear.type = "button";
+        clear.textContent = "Clear selection";
+        clear.onclick = () => {
+          clearFilterChoices(id);
+          clear.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        list.append(clear);
+      } else {
+        const message = document.createElement("p");
+        message.textContent = emptyMessage;
+        list.append(message);
+      }
+      for (const [value, caption] of options) {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.value = value;
+        input.checked = active.has(value);
+        input.onchange = () => refreshFilterSummary(id);
+        label.append(input, document.createTextNode(caption));
+        list.append(label);
+        if (value === focusedValue && byId(id).open) input.focus({ preventScroll: true });
+      }
+      refreshFilterSummary(id);
+    }
+
+    function refreshLocations() {
+      const extra = [...new Set([...sharedLocations, ...seenLocations, ...archivedLocations])]
+        .filter((name) => !defaultLocations.includes(name))
+        .sort((a, b) => a.localeCompare(b));
+      const names = [...defaultLocations, ...extra];
+      const caption = (name) => archivedLocations.has(name) ? name + " (archived)" : name;
+      renderFilterChoices("location-filter", names.map((name) => [name, caption(name)]));
+      const select = byId("location");
+      const selected = select.value;
+      const allowed = names.filter((name) => name === displayLocation(editing?.data().Location) || !archivedLocations.has(name));
+      select.replaceChildren(new Option("Select a location", ""), ...allowed.map((name) => new Option(caption(name), name)));
+      select.value = allowed.includes(selected) ? selected : "";
+    }
+
+    function singleFilterChoice(id) {
+      const values = checkedFilters(id);
+      return values.length === 1 ? values[0] : "";
+    }
+
+    function openForm(snapshot, type, duplicate = false) {
+      if (pendingSave || !type) return;
+      form.reset();
+      editing = duplicate ? null : snapshot;
+      copying = duplicate ? snapshot : null;
+      const data = snapshot?.data() ?? {};
+      byId("device-type").value = type;
+      byId("device-type").disabled = Boolean(snapshot);
+      byId("serial").readOnly = Boolean(editing && data.Serial);
+      byId("serial").value = duplicate ? "" : data.Serial ?? "";
+      byId("model").value = data.Model ?? "";
+      byId("connection").value = scannerConnection(data);
+      if (typeof data.Location === "string" && data.Location) {
+        seenLocations.add(displayLocation(data.Location));
+        refreshLocations();
+      }
+      byId("location").value = snapshot ? (displayLocation(data.Location) ?? "") : singleFilterChoice("location-filter");
+      byId("status").value = Object.hasOwn(statuses, data.Status) ? data.Status : "in_use";
+      byId("start").value = dateInputValue(data["Warranty Start"]);
+      byId("end").value = dateInputValue(data["Warranty End"]);
+      byId("retired").value = dateInputValue(data["Decommissioned Date"]);
+      byId("form-title").textContent = duplicate ? "Duplicate device" : editing ? "Edit device" : "Add device";
+      byId("save").textContent = editing ? "Save changes" : "Save new device";
+      byId("save-next").hidden = Boolean(editing);
+      byId("form-status").textContent = "";
+      syncForm();
+      renderCustomFields(type, data.Custom);
+      form.hidden = false;
+      form.scrollIntoView({ block: "nearest" });
+      byId(editing ? "model" : "serial").focus();
+    }
+
+    const importFields = [
+      ["Serial", "Serial number", ["serial", "serial number", "serial no", "device serial", "device serial number", "system serial number", "serialnumber", "s n"]],
+      ["Model", "Model", ["model", "model name", "device model", "hardware model", "product name", "system model", "phone model"]],
+      ["Location", "Location", ["location", "site", "site name", "office", "location name", "device location"]],
+      ["Status", "Status", ["status", "asset status", "inventory status", "lifecycle status"]],
+      ["Decommissioned Date", "Decommissioned date", ["decommissioned date", "decommission date", "retired date", "decommissioned at"]],
+      ["Warranty Start", "Warranty start", ["warranty start", "warranty start date", "warranty begins", "coverage start", "warranty start at"]],
+      ["Warranty End", "Warranty end", ["warranty end", "warranty end date", "warranty expires", "warranty expiration", "warranty expiration date", "coverage end"]]
+    ];
+
+    function importKey(value) {
+      return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    }
+
+    function importText(cell) {
+      if (!cell || cell.v == null) return "";
+      if (cell.t === "e") throw new Error("A mapped cell contains an Excel error.");
+      if (cell.t === "n" && /^0\d+$/.test(cell.w ?? "")) return cell.w;
+      return String(cell.v).trim();
+    }
+
+    function readSpreadsheetDate(cell, decodeDate, date1904) {
+      const text = importText(cell);
+      if (!text || /^(?:n\/?a|unknown|none|—|-)$/i.test(text)) return "";
+      let year, month, day;
+      if (cell.t === "n") {
+        const date = decodeDate(cell.v, { date1904 });
+        if (date) ({ y: year, m: month, d: day } = date);
+      } else {
+        const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T ]\d{1,2}:\d{2})/);
+        const us = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})(?:$|\s+\d{1,2}:\d{2})/);
+        if (iso) [, year, month, day] = iso.map(Number);
+        if (us) [, month, day, year] = us.map(Number);
+        if (us?.[3].length === 2) year += year < 50 ? 2000 : 1900;
+      }
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (year < 1900 || year > 9999 || date.getUTCFullYear() !== year
+        || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) {
+        throw new Error("Use a valid Excel date, YYYY-MM-DD, or MM/DD/YYYY.");
+      }
+      return date.toISOString().slice(0, 10);
+    }
+
+    function isLegacyConnection(type, field) {
+      return type === "Scanners" && field.Format === "text" && importKey(field.Name) === "connection";
+    }
+
+    function scannerConnection(data) {
+      const index = (typeSetup.get("Scanners")?.Fields ?? []).findIndex((field) =>
+        !field.Deleted && !field.Archived && isLegacyConnection("Scanners", field));
+      const saved = data.Connection ?? data.Custom?.[index] ?? "";
+      return connectionLabels[importKey(saved)] ?? "Unknown";
+    }
+
+    function requiresSerial(type) {
+      return type === "Computers";
+    }
+
+    function importDocumentId(row) {
+      return row.importReference ? "unidentified_" + row.importReference.toLowerCase() : serialDocumentId(row.serial);
+    }
+
+    function readSpreadsheetRow(cells, options) {
+      const { type, fields, defaultLocation, defaultStatus, decodeDate, date1904, locations } = options;
+      const serialCell = cells.Serial;
+      if (serialCell?.t === "n" && (!Number.isSafeInteger(serialCell.v) || Math.abs(serialCell.v) >= 1e15)) {
+        throw new Error("Store this serial number as text to preserve its digits.");
+      }
+      const serial = importText(serialCell);
+      if ((!serial && requiresSerial(type)) || serial.length > 128) {
+        throw new Error("Enter a serial number up to 128 characters.");
+      }
+      const importReference = serial ? "" : importText(cells.ImportReference);
+      if (!serial && !/^[a-z0-9][a-z0-9_-]{0,95}$/i.test(importReference)) {
+        throw new Error("A blank serial number needs a unique Import reference using letters, digits, hyphens, or underscores.");
+      }
+      const sourceConnection = importKey(importText(cells.Connection));
+      const connection = type === "Scanners" ? connectionLabels[sourceConnection || "unknown"] : null;
+      if (type === "Scanners" && !connection) throw new Error("Connection must be USB, Networked, or Unknown.");
+      const model = importText(cells.Model);
+      if (!model || model.length > 160) throw new Error("Enter a model up to 160 characters.");
+      const sourceLocation = displayLocation(importText(cells.Location) || defaultLocation);
+      const location = locations.find((name) => name.toLowerCase() === sourceLocation.toLowerCase()) ?? sourceLocation;
+      if (!location || location.length > 160) throw new Error("Enter a location or select a default location.");
+      if (archivedLocations.has(location)) throw new Error("This location is archived.");
+      const sourceStatus = importKey(importText(cells.Status));
+      const allowedStatuses = {
+        "in use": "in_use", "active": "in_use", "deployed": "in_use",
+        "in storage": "in_storage", "storage": "in_storage", "in stock": "in_storage",
+        "stock": "in_storage", "spare": "in_storage",
+        "decommissioned": "decommissioned", "retired": "decommissioned"
+      };
+      const status = Object.hasOwn(allowedStatuses, sourceStatus) ? allowedStatuses[sourceStatus]
+        : sourceStatus ? "" : defaultStatus;
+      if (!status) throw new Error("Use In use, In storage, or Decommissioned, or select a default for blank rows.");
+      const readDate = (field) => {
+        try { return readSpreadsheetDate(cells[field], decodeDate, date1904); }
+        catch (error) { throw new Error(field + ". " + error.message); }
+      };
+      const retired = readDate("Decommissioned Date");
+      if (status === "decommissioned" && !retired) throw new Error("A decommissioned device needs a date.");
+      if (status !== "decommissioned" && retired) throw new Error("Set status to Decommissioned when a decommissioned date is present.");
+      const start = type === "Computers" ? readDate("Warranty Start") : "";
+      const end = type === "Computers" ? readDate("Warranty End") : "";
+      if (start && end && end < start) throw new Error("Warranty end is earlier than warranty start.");
+      const custom = [];
+      fields.forEach((field, index) => {
+        if (field.Archived || field.Deleted || !cells["custom-" + index]) return;
+        const cell = cells["custom-" + index];
+        const identifier = /\b(imei|meid|iccid|sim serial|phone number)\b/.test(importKey(field.Name));
+        if (identifier && cell.t === "n" && (!Number.isSafeInteger(cell.v) || Math.abs(cell.v) >= 1e15)) {
+          throw new Error("Store " + field.Name + " as text to preserve its digits.");
+        }
+        const value = importText(cell);
+        if (!value) return;
+        switch (field.Format) {
+          case "date": custom[index] = readDate("custom-" + index) || null; break;
+          case "number": {
+            const number = Number(cell.t === "n" ? cell.v : value);
+            if (!Number.isFinite(number) || Math.abs(number) > 1e12) throw new Error(field.Name + " needs a valid number.");
+            custom[index] = number;
+            break;
+          }
+          case "boolean":
+            if (/^(true|yes|1)$/i.test(value)) custom[index] = true;
+            else if (/^(false|no|0)$/i.test(value)) custom[index] = false;
+            else throw new Error(field.Name + " needs Yes or No.");
+            break;
+          default:
+            if (value.length > 300) throw new Error(field.Name + " exceeds 300 characters.");
+            custom[index] = value;
+        }
+      });
+      return { serial, importReference, connection, model, location, status, retired, start, end, custom: Array.from(custom, (value) => value ?? null) };
+    }
+
+    function serialDocumentId(serial) {
+      return "serial_" + encodeURIComponent(serial.toUpperCase());
+    }
+
+    let excelScript;
+    function spreadsheetReader() {
+      if (window.XLSX) return Promise.resolve(window.XLSX);
+      excelScript ??= new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+        script.onload = () => window.XLSX ? resolve(window.XLSX) : reject(new Error("The Excel reader did not start."));
+        script.onerror = () => reject(new Error("Could not load the Excel reader. Check your internet connection and retry."));
+        document.head.append(script);
+      }).catch((error) => { excelScript = undefined; throw error; });
+      return excelScript;
+    }
+
+    async function start() {
+      if (location.protocol === "file:") {
+        report("Open this page through a local web server. See README.md for the command.", true);
+        return;
+      }
+      if (!firebaseConfig?.apiKey) {
+        report("Add the Firebase web app configuration to this file as shown in README.md.", true);
+        return;
+      }
+      const cdn = "https://www.gstatic.com/firebasejs/12.10.0";
+      const [{ initializeApp }, authSdk, fs] = await Promise.all([
+        import(cdn + "/firebase-app.js"),
+        import(cdn + "/firebase-auth.js"),
+        import(cdn + "/firebase-firestore.js")
+      ]);
+      const app = initializeApp(firebaseConfig);
+      const auth = authSdk.getAuth(app);
+      const db = fs.getFirestore(app);
+      const typeCatalog = fs.collection(db, "InventoryTypes");
+      const locationCatalog = fs.doc(db, "InventorySettings", "locations");
+      const locationDialog = byId("location-dialog");
+      let locationTarget = "";
+      let locationSavePending = false;
+      await authSdk.setPersistence(auth, authSdk.browserSessionPersistence);
+
+      function deviceCollection(type) {
+        return collections.includes(type) ? fs.collection(db, type) : fs.collection(db, "InventoryTypes", type, "Devices");
+      }
+
+      const modelLists = new Map();
+      const modelLoads = new Map();
+      const modelMessages = new Map();
+      let modelFilterType = "";
+
+      function serialClaim(type, serial) {
+        return fs.doc(db, "InventoryTypes", type, "SerialClaims", serialDocumentId(serial));
+      }
+
+      async function checkExistingSerial(type, serial) {
+        const variants = [...new Set([serial, serial.toUpperCase(), serial.toLowerCase()])];
+        const existing = await fs.getDocsFromServer(fs.query(deviceCollection(type),
+          fs.where("Serial", "in", variants), fs.limit(1)));
+        if (!existing.empty) throw new Error("A device with this serial number already exists in that collection.");
+      }
+
+      function refreshModelFilter() {
+        const type = byId("type-filter").value;
+        const selected = modelFilterType === type ? checkedFilters("model-filter") : [];
+        modelFilterType = type;
+        const models = modelLists.get(type);
+        const loading = modelLoads.has(type);
+        const button = byId("load-models");
+        const options = [...(models ?? [])].sort(sortText.compare).map((model) => [model, model]);
+        renderFilterChoices("model-filter", options, selected, "Select Load models to see choices.");
+        button.disabled = !type || loading;
+        button.textContent = loading ? "Loading models…" : models ? "Refresh models" : "Load models";
+        byId("model-list-status").textContent = modelMessages.get(type) ?? "";
+        showPendingFilters();
+      }
+
+      async function loadModelList() {
+        const type = byId("type-filter").value;
+        if (!type || modelLoads.has(type)) return;
+        const request = {};
+        modelLoads.set(type, request);
+        modelMessages.delete(type);
+        refreshModelFilter();
+        const models = new Set();
+        const collection = deviceCollection(type);
+        let previous;
+        try {
+          while (modelLoads.get(type) === request) {
+            const constraints = [fs.orderBy("Model")];
+            // A field-value cursor skips all records with the preceding model.
+            if (previous !== undefined) constraints.push(fs.startAfter(previous));
+            constraints.push(fs.limit(1));
+            const page = await fs.getDocsFromServer(fs.query(collection, ...constraints));
+            if (modelLoads.get(type) !== request) return;
+            if (page.empty) break;
+            previous = page.docs[0].data().Model;
+            if (typeof previous === "string" && previous.trim()) models.add(previous);
+          }
+          if (modelLoads.get(type) !== request) return;
+          modelLists.set(type, models);
+          modelMessages.set(type, models.size ? models.size + (models.size === 1 ? " model loaded." : " models loaded.") : "No models found.");
+        } catch (error) {
+          if (modelLoads.get(type) === request) modelMessages.set(type, "Could not load models. " + errorMessage(error));
+        } finally {
+          if (modelLoads.get(type) === request) {
+            modelLoads.delete(type);
+            if (byId("type-filter").value === type) refreshModelFilter();
+          }
+        }
+      }
+
+      function updateModelList(type, added = [], mayRemove = false) {
+        modelLoads.delete(type);
+        modelMessages.delete(type);
+        if (mayRemove) modelLists.delete(type);
+        const cached = modelLists.get(type);
+        if (cached) for (const model of added) cached.add(model);
+        if (byId("type-filter").value === type) refreshModelFilter();
+      }
+
+      let setupBusy = false;
+      function typeCacheKey(user) {
+        return "inventory-types:" + firebaseConfig.projectId + ":" + user.uid;
+      }
+
+      function refreshFieldManager() {
+        showConfiguredFields();
+        const type = byId("field-device-type").value;
+        const list = byId("configured-fields");
+        list.replaceChildren();
+        (typeSetup.get(type)?.Fields ?? []).forEach((field, index) => {
+          if (field.Deleted) return;
+          const item = document.createElement("li");
+          item.textContent = field.Name + " (" + fieldFormats[field.Format] + ")" + (field.Archived ? " · Previously archived" : "") + " ";
+          item.append(actionButton("Rename", () => renameField(type, index)),
+            actionButton("Delete field", () => deleteField(type, index)));
+          if (field.Archived) item.append(actionButton("Restore", () => editField(type, index, { Archived: false })));
+          list.append(item);
+        });
+      }
+
+      async function withSetup(work) {
+        if (setupBusy || pendingSave || !canManage) return;
+        setupBusy = true;
+        const controls = ["save-type", "save-field", "rename-type", "restore-type", "restore-location", "resume-field-delete", "sign-out"].map(byId);
+        controls.forEach((control) => { control.disabled = true; });
+        try {
+          await work();
+          const user = auth.currentUser;
+          if (user) {
+            try { localStorage.setItem(typeCacheKey(user), JSON.stringify([...typeSetup])); }
+            catch { /* The current session can still use the loaded setup. */ }
+          }
+          refreshTypes();
+          refreshModelFilter();
+          refreshFieldManager();
+          refreshCustomFilter();
+          rebuildTable();
+          if (!form.hidden) {
+            const values = [...((editing ?? copying)?.data().Custom ?? [])];
+            for (const input of byId("custom-fields").querySelectorAll("input, select")) values[Number(input.dataset.index)] = input.value;
+            renderCustomFields(byId("device-type").value, values);
+          }
+        } catch (error) {
+          byId("setup-status").textContent = errorMessage(error);
+        } finally {
+          setupBusy = false;
+          controls.forEach((control) => { control.disabled = false; });
+        }
+      }
+
+      async function readTypeSetup(user) {
+        const snapshot = await fs.getDocsFromServer(typeCatalog);
+        if (auth.currentUser !== user) return;
+        typeSetup.clear();
+        for (const type of snapshot.docs) typeSetup.set(type.id, type.data());
+        try { localStorage.setItem(typeCacheKey(user), JSON.stringify([...typeSetup])); }
+        catch { /* The current session still has the device setup. */ }
+      }
+
+      function addType(event) {
+        event.preventDefault();
+      return withSetup(async () => {
+          const name = byId("new-type-name").value.trim();
+          const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+          if (!name || !slug || collections.some((type) => type.toLowerCase() === slug)) {
+            throw new Error("Enter a distinct device type name that contains a letter or number.");
+          }
+          const id = "custom_" + slug;
+          const ref = fs.doc(typeCatalog, id);
+          const setup = { Name: name, Fields: [] };
+          await fs.runTransaction(db, async (transaction) => {
+            if ((await transaction.get(ref)).exists()) throw new Error("That device type already exists.");
+            transaction.set(ref, setup);
+          });
+          typeSetup.set(id, setup);
+          byId("new-type-name").value = "";
+          byId("setup-status").textContent = name + " added. Select it below to add fields.";
+          refreshTypes();
+          byId("field-device-type").value = id;
+        });
+      }
+
+      function addField(event) {
+        event.preventDefault();
+        return withSetup(async () => {
+          const type = byId("field-device-type").value;
+          const name = byId("new-field-name").value.trim();
+          const format = byId("new-field-format").value;
+          if (!name || builtInFields.includes(name.toLowerCase()) || !Object.hasOwn(fieldFormats, format)) {
+            throw new Error("Enter a field name different from the built-in fields, then choose its format.");
+          }
+          const ref = fs.doc(typeCatalog, type);
+          const next = await fs.runTransaction(db, async (transaction) => {
+            const stored = (await transaction.get(ref)).data();
+            if (!stored && !collections.includes(type)) throw new Error("Load inventory setup and select an existing type.");
+            const fields = stored?.Fields ?? [];
+            if (stored?.PurgeId) throw new Error("Finish the pending field deletion before adding another field.");
+            const free = fields.findIndex(({ Deleted }) => Deleted);
+            if (free < 0 && fields.length >= maxCustomFields) throw new Error("This device type already has 12 additional fields.");
+            if (fields.some((field) => !field.Deleted && field.Name.toLowerCase() === name.toLowerCase())) throw new Error("That field already exists.");
+            const nextFields = [...fields];
+            nextFields[free < 0 ? fields.length : free] = { Name: name, Format: format };
+            const updated = { ...(stored ?? { Name: type }), Fields: nextFields };
+            if (free >= 0) updated.SchemaRevision = (stored.SchemaRevision ?? 0) + 1;
+            transaction.set(ref, updated);
+            return updated;
+          });
+          typeSetup.set(type, next);
+          byId("new-field-name").value = "";
+          byId("setup-status").textContent = name + " added to " + next.Name + ".";
+        });
+      }
+
+      function editType(changes) {
+        return withSetup(async () => {
+          const type = byId("field-device-type").value;
+          if (changes.Name !== undefined && (!changes.Name || changes.Name.length > 60)) throw new Error("Enter a type name from 1 to 60 characters.");
+          const ref = fs.doc(typeCatalog, type);
+          const next = await fs.runTransaction(db, async (transaction) => {
+            const setup = (await transaction.get(ref)).data() ?? { Name: type, Fields: [] };
+            const updated = { ...setup, ...changes };
+            transaction.set(ref, updated);
+            return updated;
+          });
+          typeSetup.set(type, next);
+          if (changes.Archived) {
+            if (byId("device-type").value === type) {
+              form.hidden = true;
+              editing = copying = null;
+            }
+            if (appliedFilters?.type === type) clearResults();
+          }
+          byId("setup-status").textContent = "Device type updated.";
+        });
+      }
+
+      function editField(type, index, changes) {
+        return withSetup(async () => {
+          const ref = fs.doc(typeCatalog, type);
+          const next = await fs.runTransaction(db, async (transaction) => {
+            const setup = (await transaction.get(ref)).data();
+            if (setup?.PurgeId) throw new Error("Finish the pending field deletion before editing fields.");
+            const fields = [...setup.Fields];
+            if (fields[index]?.Deleted) throw new Error("This field has already been deleted.");
+            if (changes.Name !== undefined && (!changes.Name || changes.Name.length > 60
+              || builtInFields.includes(changes.Name.toLowerCase())
+              || fields.some((field, position) => position !== index && !field.Deleted
+                && field.Name.toLowerCase() === changes.Name.toLowerCase()))) {
+              throw new Error("Enter a distinct field name from 1 to 60 characters.");
+            }
+            fields[index] = { ...fields[index], ...changes };
+            const updated = { ...setup, Fields: fields };
+            transaction.set(ref, updated);
+            return updated;
+          });
+          typeSetup.set(type, next);
+          byId("setup-status").textContent = "Field updated.";
+        });
+      }
+
+      function renameField(type, index) {
+        const field = typeSetup.get(type)?.Fields[index];
+        if (!canManage || !field || field.Deleted) return;
+        const name = window.prompt("Field name", field.Name);
+        if (name !== null) return editField(type, index, { Name: name.trim() });
+      }
+
+      function deleteField(type, index) {
+        const field = typeSetup.get(type)?.Fields[index];
+        if (!canManage || setupBusy || !field || field.Deleted) return;
+        if (!window.confirm("Permanently delete “" + field.Name + "” and its saved values for every device of this type?")) return;
+        return withSetup(async () => {
+          const ref = fs.doc(typeCatalog, type);
+          const purgeId = crypto.randomUUID();
+          const started = await fs.runTransaction(db, async (transaction) => {
+            const setup = (await transaction.get(ref)).data();
+            const current = setup?.Fields[index];
+            if (setup?.PurgeId) throw new Error("Finish the pending field deletion first.");
+            if (!current || current.Deleted || current.Name !== field.Name || current.Format !== field.Format) {
+              throw new Error("This field changed. Reload the app before trying again.");
+            }
+            const fields = [...setup.Fields];
+            fields[index] = { Deleted: true };
+            const next = { ...setup, Fields: fields, PurgeIndex: index, PurgeId: purgeId,
+              SchemaRevision: (setup.SchemaRevision ?? 0) + 1 };
+            transaction.set(ref, next);
+            return next;
+          });
+          typeSetup.set(type, started);
+          await finishFieldDeletion(type);
+        });
+      }
+
+      async function finishFieldDeletion(type) {
+        const { PurgeId, PurgeIndex } = typeSetup.get(type) ?? {};
+        if (!PurgeId) return;
+        if (byId("device-type").value === type) {
+          form.hidden = true;
+          editing = copying = null;
+        }
+        if (appliedFilters?.type === type) clearResults();
+        refreshFieldManager();
+        refreshCustomFilter();
+        const typeRef = fs.doc(typeCatalog, type);
+        const devices = deviceCollection(type);
+        let last = null;
+        let checked = 0;
+        const note = byId("setup-status");
+        try {
+          while (true) {
+            const clauses = [fs.orderBy(fs.documentId())];
+            if (last) clauses.push(fs.startAfter(last));
+            clauses.push(fs.limit(50));
+            const page = await fs.getDocsFromServer(fs.query(devices, ...clauses));
+            const affected = page.docs.filter((device) => device.data().Custom?.[PurgeIndex] != null);
+            for (let offset = 0; offset < affected.length; offset += 8) {
+              await fs.runTransaction(db, async (transaction) => {
+                const setup = (await transaction.get(typeRef)).data();
+                if (setup?.PurgeId !== PurgeId) return;
+                const current = await Promise.all(affected.slice(offset, offset + 8)
+                  .map((device) => transaction.get(device.ref)));
+                for (const device of current) {
+                  const values = device.data()?.Custom;
+                  if (values?.[PurgeIndex] == null) continue;
+                  const custom = [...values];
+                  custom[PurgeIndex] = null;
+                  transaction.update(device.ref, { Custom: custom, LastUpdated: fs.serverTimestamp() });
+                }
+              });
+            }
+            checked += page.size;
+            note.textContent = "Deleting saved values… " + checked + " devices checked.";
+            if (page.size < 50) break;
+            last = page.docs.at(-1);
+          }
+          const finished = await fs.runTransaction(db, async (transaction) => {
+            const setup = (await transaction.get(typeRef)).data();
+            if (setup?.PurgeId !== PurgeId) return setup;
+            const { PurgeIndex: index, PurgeId: id, ...remaining } = setup;
+            transaction.set(typeRef, remaining);
+            return remaining;
+          });
+          if (finished) typeSetup.set(type, finished);
+          note.textContent = "Field and saved values deleted.";
+        } catch (error) {
+          throw new Error("Field deletion hasn’t finished. Use Resume field deletion. " + errorMessage(error));
+        } finally {
+          refreshFieldManager();
+          refreshCustomFilter();
+        }
+      }
+
+      function selectedFilters() {
+        return {
+          type: byId("type-filter").value,
+          statuses: checkedFilters("status-filter"),
+          models: checkedFilters("model-filter"),
+          locations: checkedFilters("location-filter"),
+          serial: byId("serial-filter").disabled ? "" : byId("serial-filter").value.trim(),
+          missingSerial: byId("missing-serial-filter").checked,
+          customIndex: byId("custom-filter").value,
+          customValue: byId("custom-filter-value")?.value?.trim() ?? ""
+        };
+      }
+
+      function showPendingFilters() {
+        const pending = appliedFilters !== null && JSON.stringify(selectedFilters()) !== JSON.stringify(appliedFilters);
+        byId("filter-changes").hidden = !pending;
+        more.disabled = pending;
+      }
+
+      function clearResults() {
+        appliedFilters = null;
+        searchState = null;
+        sortCache = null;
+        listedDevices = [];
+        results.replaceChildren();
+        more.hidden = true;
+        byId("list-status").textContent = "Apply filters to load devices.";
+        showPendingFilters();
+        rebuildTable();
+      }
+
+      function mergeSharedLocations(names) {
+        for (const name of Array.isArray(names) ? names : []) {
+          if (typeof name === "string" && name.trim() && name.length <= 160) sharedLocations.add(displayLocation(name));
+        }
+        refreshLocations();
+      }
+
+      function locationCacheKey(user) {
+        return "inventory-locations:" + firebaseConfig.projectId + ":" + user.uid;
+      }
+
+      function cacheSharedLocations(user) {
+        try { localStorage.setItem(locationCacheKey(user), JSON.stringify([...sharedLocations])); }
+        catch { /* Location choices still work when browser storage is unavailable. */ }
+      }
+
+      async function readSharedLocations(user) {
+        const snapshot = await fs.getDocFromServer(locationCatalog);
+        if (auth.currentUser !== user) return;
+        const catalog = snapshot.data();
+        archivedLocations.clear();
+        for (const name of catalog?.archivedNames ?? []) archivedLocations.add(displayLocation(name));
+        mergeSharedLocations(catalog?.names);
+        cacheSharedLocations(user);
+        refreshLocationManager();
+      }
+
+      function refreshLocationManager() {
+        const select = byId("manage-location");
+        const previous = select.value;
+        const names = [...new Set([...defaultLocations, ...sharedLocations, ...seenLocations, ...archivedLocations])].sort();
+        select.replaceChildren();
+        for (const name of names) {
+          const option = document.createElement("option");
+          option.value = name;
+          option.textContent = name + (archivedLocations.has(name) ? " (archived)" : "");
+          select.append(option);
+        }
+        select.value = names.includes(previous) ? previous : names[0];
+        byId("legacy-location-management").hidden = !archivedLocations.size;
+        byId("restore-location").hidden = !archivedLocations.has(select.value);
+      }
+
+      function restoreLocation() {
+        return withSetup(async () => {
+          const name = byId("manage-location").value;
+          if (!archivedLocations.has(name)) return;
+          await fs.setDoc(locationCatalog, { archivedNames: fs.arrayRemove(name) }, { merge: true });
+          archivedLocations.delete(name);
+          refreshLocations();
+          refreshLocationManager();
+          byId("setup-status").textContent = "Location restored.";
+        });
+      }
+
+      function openLocationDialog(target) {
+        locationTarget = target;
+        byId("location-name").value = "";
+        byId("location-message").textContent = "";
+        locationDialog.showModal();
+        byId("location-name").focus();
+      }
+
+      async function saveLocation(event) {
+        event.preventDefault();
+        const user = auth.currentUser;
+        if (locationSavePending || !user) return;
+        const name = displayLocation(byId("location-name").value.trim());
+        const message = byId("location-message");
+        if (!name || name.length > 160) {
+          message.textContent = "Enter a location name from 1 to 160 characters.";
+          return;
+        }
+        if (locationTarget === "location" && archivedLocations.has(name)) {
+          message.textContent = "This location is archived. Restore it in the management panel before using it on another device.";
+          return;
+        }
+        locationSavePending = true;
+        byId("save-location").disabled = true;
+        byId("cancel-location").disabled = true;
+        message.textContent = "Saving…";
+        try {
+          if (!defaultLocations.includes(name) && !sharedLocations.has(name)) {
+            await fs.setDoc(locationCatalog, { names: fs.arrayUnion(name) }, { merge: true });
+            if (auth.currentUser !== user) return;
+            mergeSharedLocations([name]);
+            cacheSharedLocations(user);
+          }
+          if (locationTarget === "location-filter") {
+            const option = [...byId(locationTarget).querySelectorAll("input")].find((input) => input.value === name);
+            if (option) option.checked = true;
+            refreshFilterSummary(locationTarget);
+          } else {
+            byId(locationTarget).value = name;
+          }
+          showPendingFilters();
+          locationDialog.close();
+        } catch (error) {
+          if (auth.currentUser === user) message.textContent = errorMessage(error);
+        } finally {
+          locationSavePending = false;
+          byId("save-location").disabled = false;
+          byId("cancel-location").disabled = false;
+        }
+      }
+
+      let listedDevices = [];
+      const columnLayouts = new Map();
+
+      function actionButton(label, action) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = label.startsWith("Delete") ? "compact destructive" : "compact";
+        button.textContent = label;
+        button.addEventListener("click", action);
+        return button;
+      }
+
+      function refreshCustomFilter() {
+        const select = byId("custom-filter");
+        const previous = select.value;
+        const fields = typeSetup.get(byId("type-filter").value)?.Fields ?? [];
+        select.replaceChildren(new Option("Any", ""));
+        fields.forEach((field, index) => {
+          if (!field.Archived && !field.Deleted) select.append(new Option(field.Name, String(index)));
+        });
+        select.value = [...select.options].some((option) => option.value === previous) ? previous : "";
+        byId("custom-filter-label").hidden = select.options.length < 2;
+        refreshCustomFilterValue(false);
+      }
+
+      function refreshCustomFilterValue(reset) {
+        const index = byId("custom-filter").value;
+        const field = typeSetup.get(byId("type-filter").value)?.Fields[index];
+        const previous = reset ? "" : byId("custom-filter-value")?.value ?? "";
+        const wrapper = byId("custom-filter-input");
+        wrapper.replaceChildren();
+        byId("custom-filter-value-label").hidden = !field || field.Deleted;
+        if (!field || field.Deleted) return;
+        const control = document.createElement(field.Format === "boolean" ? "select" : "input");
+        control.id = "custom-filter-value";
+        if (field.Format === "boolean") {
+          control.append(new Option("Choose", ""), new Option("Yes", "true"), new Option("No", "false"));
+        } else {
+          control.type = field.Format;
+          if (field.Format === "number") control.step = "any";
+        }
+        control.value = previous;
+        wrapper.append(control);
+      }
+
+      function typedValue(value, format) {
+        if (value === "") return null;
+        if (format === "number") return Number(value);
+        if (format === "boolean") return value === "true";
+        return value;
+      }
+
+      function columnsFor(type) {
+        const columns = [
+          ["serial", "Serial", (data) => data.Serial],
+          ["model", "Model", (data) => data.Model],
+          ["location", "Location", (data) => displayLocation(data.Location)],
+          ["status", "Status", (data) => statuses[data.Status] ?? data.Status],
+          ["retired", "Decommissioned", (data) => dateInputValue(data["Decommissioned Date"])]
+        ];
+        if (type === "Computers") columns.splice(4, 0,
+          ["warranty-start", "Warranty starts", (data) => dateInputValue(data["Warranty Start"])],
+          ["warranty-end", "Warranty ends", (data) => dateInputValue(data["Warranty End"])]);
+        if (type === "Scanners") columns.push(["connection", "Connection", scannerConnection]);
+        (typeSetup.get(type)?.Fields ?? []).forEach((field, index) => {
+          if (!field.Archived && !field.Deleted && !isLegacyConnection(type, field)) columns.push(["field-" + index, field.Name, (data) => data.Custom?.[index]]);
+        });
+        return columns;
+      }
+
+      function layoutFor(type, columns) {
+        if (!columnLayouts.has(type)) {
+          let saved;
+          try { saved = JSON.parse(localStorage.getItem("inventory-columns:" + firebaseConfig.projectId + ":" + type)); }
+          catch { /* Column settings still work for the current session. */ }
+          columnLayouts.set(type, { order: Array.isArray(saved?.order) ? saved.order : [], hidden: Array.isArray(saved?.hidden) ? saved.hidden : [] });
+        }
+        const layout = columnLayouts.get(type);
+        for (const [key] of columns) if (!layout.order.includes(key)) layout.order.push(key);
+        return layout;
+      }
+
+      function saveLayout(type, layout) {
+        try { localStorage.setItem("inventory-columns:" + firebaseConfig.projectId + ":" + type, JSON.stringify(layout)); }
+        catch { /* Column settings still work for the current session. */ }
+        rebuildTable();
+      }
+
+      function moveColumn(type, layout, key, target) {
+        if (key === target || !layout.order.includes(key) || !layout.order.includes(target)) return;
+        const position = layout.order.indexOf(target);
+        layout.order.splice(layout.order.indexOf(key), 1);
+        layout.order.splice(position, 0, key);
+        saveLayout(type, layout);
+      }
+
+      function draggableColumn(element, key, type, layout) {
+        element.draggable = true;
+        element.ondragstart = (event) => event.dataTransfer.setData("text/plain", key);
+        element.ondragover = (event) => { event.preventDefault(); element.dataset.drop = ""; };
+        element.ondragleave = () => { delete element.dataset.drop; };
+        element.ondrop = (event) => {
+          event.preventDefault();
+          delete element.dataset.drop;
+          moveColumn(type, layout, event.dataTransfer.getData("text/plain"), key);
+        };
+      }
+
+      function rebuildTable() {
+        const type = appliedFilters?.type ?? byId("type-filter").value;
+        const columns = columnsFor(type);
+        const layout = layoutFor(type, columns);
+        const definitions = new Map(columns.map((column) => [column[0], column]));
+        const ordered = layout.order.map((key) => definitions.get(key)).filter(Boolean);
+        byId("results-help").hidden = !listedDevices.length;
+        const visible = ordered.filter(([key]) => !layout.hidden.includes(key));
+        const header = byId("device-columns");
+        const options = byId("column-options");
+        header.replaceChildren();
+        options.replaceChildren();
+        ordered.forEach(([key, caption], index) => {
+          const item = document.createElement("li");
+          draggableColumn(item, key, type, layout);
+          const label = document.createElement("label");
+          const check = document.createElement("input");
+          check.type = "checkbox";
+          check.checked = !layout.hidden.includes(key);
+          check.onchange = () => {
+            if (check.checked) layout.hidden = layout.hidden.filter((column) => column !== key);
+            else layout.hidden.push(key);
+            saveLayout(type, layout);
+          };
+          label.append(check, document.createTextNode(caption));
+          item.append(label);
+          for (const [offset, arrow, name] of [[-1, "↑", "Move up"], [1, "↓", "Move down"]]) {
+            const target = ordered[index + offset]?.[0];
+            const button = actionButton(arrow, () => moveColumn(type, layout, key, target));
+            button.disabled = !target;
+            button.setAttribute("aria-label", name + ": " + caption);
+            item.append(button);
+          }
+          if (canManage && key.startsWith("field-")) {
+            const position = Number(key.slice("field-".length));
+            item.append(actionButton("Rename field", () => renameField(type, position)),
+              actionButton("Delete field", () => deleteField(type, position)));
+          }
+          options.append(item);
+        });
+        for (const [key, title] of [...visible, ["actions", "Actions"]]) {
+          const cell = document.createElement("th");
+          cell.scope = "col";
+          if (key === "actions") {
+            cell.textContent = title;
+          } else {
+            const direction = searchState?.sort?.key === key ? searchState.sort.direction : "";
+            if (direction) cell.setAttribute("aria-sort", direction === "asc" ? "ascending" : "descending");
+            const button = actionButton(title + "\u00a0" + (direction === "asc" ? "↑" : direction === "desc" ? "↓" : "↕"),
+              () => sortDevices(key, direction === "asc" ? "desc" : "asc"));
+            button.classList.add("sort-column");
+            button.dataset.sort = key;
+            button.setAttribute("aria-label", "Sort by " + title + (direction === "asc" ? " descending" : " ascending"));
+            button.title = direction === "asc" ? "Sort descending" : "Sort ascending";
+            cell.append(button);
+            draggableColumn(cell, key, type, layout);
+          }
+          header.append(cell);
+        }
+        results.replaceChildren();
+        for (const snapshot of listedDevices) {
+          const data = snapshot.data();
+          const row = results.insertRow();
+          for (const [, , getValue] of visible) {
+            const value = getValue(data);
+            row.insertCell().textContent = typeof value === "boolean" ? (value ? "Yes" : "No")
+              : value === null || value === undefined || value === "" ? "—" : value;
+          }
+          const actions = row.insertCell();
+          actions.className = "device-row-actions";
+          actions.append(actionButton("Edit", () => openForm(snapshot, type)),
+            actionButton("Duplicate", () => openForm(snapshot, type, true)));
+          if (canManage) {
+            actions.append(actionButton("Delete device", () => deleteDevice(snapshot, type)));
+          }
+        }
+        updateOverflowHint();
+      }
+
+      async function deleteDevice(snapshot, type) {
+        if (!canManage || pendingSave || setupBusy) return;
+        const device = snapshot.data();
+        const label = [device.Model, device.Serial].filter(Boolean).join(" · ") || snapshot.id;
+        if (!window.confirm("Permanently delete " + label + " from inventory?")) return;
+        pendingSave = true;
+        try {
+          await fs.runTransaction(db, async (transaction) => {
+            const current = await transaction.get(snapshot.ref);
+            if (!current.exists()) return;
+            const claim = current.data().SerialClaim;
+            if (claim) transaction.delete(fs.doc(db, "InventoryTypes", type, "SerialClaims", claim));
+            transaction.delete(snapshot.ref);
+          });
+          if (modelLists.get(type)?.has(device.Model) || modelLoads.has(type)) updateModelList(type, [], true);
+          if (editing?.id === snapshot.id) {
+            editing = copying = null;
+            form.hidden = true;
+          }
+          if (appliedFilters?.type === type) {
+            listedDevices = listedDevices.filter((device) => device.id !== snapshot.id);
+            if (searchState) searchState.buffer = searchState.buffer.filter((device) => device.id !== snapshot.id);
+            if (sortCache) sortCache.rows = sortCache.rows.filter((device) => device.id !== snapshot.id);
+          }
+          rebuildTable();
+          byId("list-status").textContent = listedDevices.length + " shown";
+          report("Device deleted.");
+        } catch (error) {
+          report(errorMessage(error), true);
+        } finally {
+          pendingSave = false;
+        }
+      }
+
+      function searchGroups(filters) {
+        const customField = typeSetup.get(filters.type)?.Fields[filters.customIndex];
+        const customValue = customField && !customField.Deleted && filters.customValue !== ""
+          ? typedValue(filters.customValue, customField.Format) : null;
+        const locations = filters.locations.includes("Dermott Clinic")
+          ? [...filters.locations, previousDermottName] : filters.locations;
+        const hasSerial = filters.missingSerial || Boolean(filters.serial);
+        const groups = [
+          { field: "Model", values: filters.models },
+          { field: "Location", values: locations },
+          { field: "Status", values: filters.statuses }
+        ].filter(({ values }) => values.length && values.length <= 30)
+          .sort((a, b) => a.values.length - b.values.length);
+        if (hasSerial) groups.unshift({ field: "Serial", values: [filters.serial] });
+        const constraints = [];
+        let alternatives = 1;
+        for (const { field, values } of groups) {
+          const next = alternatives * values.length;
+          if (next > 30 || next * (constraints.length + 2) > 100) continue;
+          constraints.push(fs.where(field, values.length === 1 ? "==" : "in", values.length === 1 ? values[0] : values));
+          alternatives = next;
+        }
+        return {
+          clauses: customValue !== null && !hasSerial ? [fs.where("Custom", "array-contains", customValue)] : constraints,
+          matches(data) {
+            return (!filters.statuses.length || filters.statuses.includes(data.Status))
+              && (!filters.models.length || filters.models.includes(data.Model))
+              && (!filters.locations.length || filters.locations.includes(displayLocation(data.Location)))
+              && (!hasSerial || data.Serial === filters.serial)
+              && (customValue === null || data.Custom?.[filters.customIndex] === customValue);
+          }
+        };
+      }
+
+      function makeSearchState(sort) {
+        return { sort, ...searchGroups(appliedFilters), cursor: null, exhausted: false, buffer: [], loading: false };
+      }
+
+      async function readDevicePage(state, size) {
+        const options = [fs.orderBy(fs.documentId())];
+        if (state.cursor) options.push(fs.startAfter(state.cursor));
+        options.push(fs.limit(size));
+        const collection = deviceCollection(appliedFilters.type);
+        let page;
+        try {
+          page = await fs.getDocsFromServer(fs.query(collection, ...state.clauses, ...options));
+        } catch (error) {
+          if (searchState !== state || state.clauses.length < 2
+              || !["failed-precondition", "invalid-argument"].includes(error.code)) throw error;
+          // Retain the most selective available filter if Firestore needs another index.
+          state.clauses = state.clauses.slice(0, 1);
+          page = await fs.getDocsFromServer(fs.query(collection, ...state.clauses, ...options));
+        }
+        if (searchState !== state) return;
+        state.cursor = page.docs.at(-1) ?? state.cursor;
+        state.exhausted = page.size < size;
+        state.buffer.push(...page.docs.filter((snapshot) => state.matches(snapshot.data())));
+      }
+
+      function compareDevices(left, right, getValue, direction) {
+        const a = getValue(left.data()), b = getValue(right.data());
+        const empty = (value) => value == null || value === "" || Number.isNaN(value);
+        if (empty(a) !== empty(b)) return empty(a) ? 1 : -1;
+        const byId = left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+        if (empty(a)) return byId;
+        const value = (typeof a === "number" && typeof b === "number")
+          || (typeof a === "boolean" && typeof b === "boolean") ? Number(a) - Number(b)
+          : sortText.compare(String(a), String(b));
+        return (direction === "desc" ? -value : value) || byId;
+      }
+
+      function closeFilterChoices() {
+        for (const menu of document.querySelectorAll(".choice-filter details[open]")) menu.open = false;
+      }
+
+      async function sortDevices(key, direction) {
+        if (!appliedFilters) return;
+        const old = searchState;
+        const state = makeSearchState({ key, direction });
+        if (old && !old.sort) {
+          state.cursor = old.cursor;
+          state.clauses = old.clauses;
+          state.exhausted = old.exhausted;
+          state.buffer = [...listedDevices, ...old.buffer];
+        }
+        searchState = state;
+        listedDevices = [];
+        closeFilterChoices();
+        await showDevicePage(state, key);
+      }
+
+      async function showDevicePage(state, focusColumn = "") {
+        if (!state || state.loading) return;
+        state.loading = true;
+        more.hidden = true;
+        const status = byId("list-status");
+        status.textContent = state.sort && !state.sorted ? "Sorting matching devices…" : "Loading…";
+        try {
+          if (state.sort && !state.sorted) {
+            if (sortCache?.filters === appliedFilters) {
+              state.buffer = [...sortCache.rows];
+              state.exhausted = true;
+            }
+            while (!state.exhausted && searchState === state) await readDevicePage(state, 250);
+            if (searchState !== state) return;
+            sortCache = { filters: appliedFilters, rows: [...state.buffer] };
+            const getValue = columnsFor(appliedFilters.type).find(([key]) => key === state.sort.key)?.[2];
+            if (getValue) state.buffer.sort((left, right) => compareDevices(left, right, getValue, state.sort.direction));
+            state.sorted = true;
+          }
+          while (state.buffer.length < pageSize && !state.exhausted && searchState === state) {
+            await readDevicePage(state, pageSize);
+          }
+          if (searchState !== state) return;
+          const next = state.buffer.splice(0, pageSize);
+          for (const snapshot of next) {
+            const name = snapshot.data().Location;
+            if (typeof name === "string" && name) seenLocations.add(displayLocation(name));
+          }
+          refreshLocations();
+          refreshLocationManager();
+          listedDevices.push(...next);
+          rebuildTable();
+          if (focusColumn) byId("device-columns").querySelector('[data-sort="' + focusColumn + '"]')?.focus({ preventScroll: true });
+          more.textContent = "Load more devices";
+          more.hidden = state.exhausted && !state.buffer.length;
+          status.textContent = listedDevices.length ? listedDevices.length + " shown" : "No matching devices.";
+        } catch (error) {
+          if (searchState !== state) return;
+          more.textContent = "Retry loading devices";
+          more.hidden = false;
+          status.textContent = errorMessage(error);
+        } finally {
+          if (searchState === state) {
+            state.loading = false;
+            showPendingFilters();
+          }
+        }
+      }
+
+      function listDevices(reset = true) {
+        if (reset) {
+          const selected = selectedFilters();
+          const sameType = selected.type === appliedFilters?.type;
+          const previousSort = sameType ? searchState?.sort : null;
+          const sort = previousSort && columnsFor(selected.type).some(([key]) => key === previousSort.key) ? previousSort : null;
+          appliedFilters = selected;
+          sortCache = null;
+          listedDevices = [];
+          searchState = makeSearchState(sort);
+          rebuildTable();
+          closeFilterChoices();
+        }
+        if (!reset && more.disabled) return;
+        return showDevicePage(searchState);
+      }
+
+      function readDate(inputId, fieldName) {
+        const value = byId(inputId).value;
+        if (!value) return null;
+        const original = (editing ?? copying)?.data()[fieldName];
+        if (original && value === dateInputValue(original)) return original;
+        return fs.Timestamp.fromDate(new Date(value + "T12:00:00Z"));
+      }
+
+      async function saveDevice(event) {
+        event.preventDefault();
+        if (pendingSave || setupBusy) return;
+        const type = byId("device-type").value;
+        const serial = byId("serial").value.trim();
+        const model = byId("model").value.trim();
+        const site = byId("location").value.trim();
+        const status = byId("status").value;
+        const addNext = !editing && event.submitter?.id === "save-next";
+        const note = byId("form-status");
+        const builtIn = collections.includes(type);
+        if ((!builtIn && !typeSetup.has(type)) || typeSetup.get(type)?.Archived || (requiresSerial(type) && !serial) || !model || !site || !Object.hasOwn(statuses, status)) {
+          note.textContent = "Enter the device type, model, location, status, and serial number if required.";
+          return;
+        }
+        const start = byId("start").value;
+        const end = byId("end").value;
+        if (type === "Computers" && start && end && end < start) {
+          note.textContent = "Warranty end must be on or after the warranty start.";
+          return;
+        }
+        const fields = {
+          Serial: serial,
+          Model: model, Location: site, Status: status,
+          "Decommissioned Date": status === "decommissioned"
+            ? readDate("retired", "Decommissioned Date") : null,
+          LastUpdated: fs.serverTimestamp()
+        };
+        if (type === "Scanners") fields.Connection = byId("connection").value;
+        const custom = [...((editing ?? copying)?.data().Custom ?? [])];
+        (typeSetup.get(type)?.Fields ?? []).forEach(({ Name, Format, Archived, Deleted }, index) => {
+          if (Deleted) {
+            if (index < custom.length) custom[index] = null;
+          } else if (!Archived && !isLegacyConnection(type, { Name, Format })) {
+            custom[index] = typedValue(String(byId("custom-value-" + index).value).trim(), Format);
+          }
+        });
+        if (custom.some((value) => typeof value === "number" && (!Number.isFinite(value) || Math.abs(value) > 1e12))) {
+          note.textContent = "Additional number fields must be between -1 trillion and 1 trillion.";
+          return;
+        }
+        if (custom.length) {
+          fields.Custom = Array.from(custom, (value) => value ?? null);
+          fields.CustomRevision = typeSetup.get(type)?.SchemaRevision ?? 0;
+        }
+        if (type === "Computers") {
+          fields["Warranty Start"] = readDate("start", "Warranty Start");
+          fields["Warranty End"] = readDate("end", "Warranty End");
+          if (start && start === end && fields["Warranty Start"].toDate() > fields["Warranty End"].toDate()) {
+            const previousStart = (editing ?? copying)?.data()["Warranty Start"];
+            if (previousStart && start === dateInputValue(previousStart)) {
+              fields["Warranty End"] = fields["Warranty Start"];
+            } else {
+              fields["Warranty Start"] = fields["Warranty End"];
+            }
+          }
+        }
+        pendingSave = true;
+        byId("device-fields").disabled = true;
+        byId("sign-out").disabled = true;
+        note.textContent = "Saving…";
+        try {
+          if (editing && serial && !editing.data().Serial) {
+            await checkExistingSerial(type, serial);
+            const canonical = fs.doc(deviceCollection(type), serialDocumentId(serial));
+            const claim = serialClaim(type, serial);
+            await fs.runTransaction(db, async (transaction) => {
+              const [current, occupied, reservation] = await Promise.all([
+                transaction.get(editing.ref), transaction.get(canonical), transaction.get(claim)
+              ]);
+              if (!current.exists() || current.data().Serial) throw new Error("This device has changed. Reload it and try again.");
+              if (occupied.exists() || reservation.exists()) throw new Error("A device with this serial number already exists in that collection.");
+              transaction.set(claim, { Serial: serial, DeviceId: editing.id });
+              transaction.update(editing.ref, { ...fields, SerialClaim: claim.id });
+            });
+          } else if (editing) {
+            fields.Serial = editing.data().Serial;
+            await fs.updateDoc(editing.ref, fields);
+          } else if (!serial) {
+            await fs.setDoc(fs.doc(deviceCollection(type)), fields);
+          } else {
+            const devices = deviceCollection(type);
+            await checkExistingSerial(type, serial);
+            const ref = fs.doc(devices, serialDocumentId(serial));
+            await fs.runTransaction(db, async (transaction) => {
+              const [current, claim] = await Promise.all([transaction.get(ref), requiresSerial(type) ? null : transaction.get(serialClaim(type, serial))]);
+              if (current.exists() || claim?.exists()) {
+                throw new Error("A device with this serial number already exists in that collection.");
+              }
+              transaction.set(ref, fields);
+            });
+          }
+          const wasEditing = Boolean(editing);
+          const priorModel = editing?.data().Model;
+          editing = null;
+          if (!addNext) copying = null;
+          form.hidden = !addNext;
+          if (!wasEditing && byId("type-filter").value !== type) {
+            byId("type-filter").value = type;
+            clearFilterChoices("status-filter");
+            clearFilterChoices("location-filter");
+            byId("serial-filter").value = "";
+            byId("missing-serial-filter").checked = byId("serial-filter").disabled = false;
+            byId("custom-filter").value = "";
+            refreshCustomFilter();
+          }
+          if (!wasEditing || priorModel !== model) updateModelList(type, [model], wasEditing);
+          report(wasEditing ? "Changes saved." : "Device added.");
+          clearResults();
+          if (addNext) {
+            byId("serial").value = "";
+            note.textContent = "Saved. Enter the next serial number.";
+          }
+        } catch (error) {
+          note.textContent = errorMessage(error);
+        } finally {
+          pendingSave = false;
+          byId("device-fields").disabled = false;
+          byId("sign-out").disabled = false;
+          if (addNext && !form.hidden && !byId("serial").value) byId("serial").focus();
+        }
+      }
+
+      byId("password-sign-in").onsubmit = async (event) => {
+        event.preventDefault();
+        const submit = byId("password-submit");
+        submit.disabled = true;
+        try {
+          await authSdk.signInWithEmailAndPassword(auth, byId("sign-in-email").value.trim(), byId("sign-in-password").value);
+        } catch (error) {
+          report(errorMessage(error), true);
+        } finally {
+          byId("sign-in-password").value = "";
+          submit.disabled = false;
+        }
+      };
+      byId("sign-out").onclick = async () => {
+        try { await authSdk.signOut(auth); }
+        catch (error) { report(errorMessage(error), true); }
+      };
+      byId("filters").onsubmit = (event) => {
+        event.preventDefault();
+        return listDevices();
+      };
+      byId("filters").oninput = showPendingFilters;
+      renderFilterChoices("status-filter", Object.entries(statuses));
+      for (const filter of document.querySelectorAll(".choice-filter details")) {
+        filter.addEventListener("toggle", () => {
+          if (!filter.open) return;
+          for (const other of document.querySelectorAll(".choice-filter details[open]")) {
+            if (other !== filter) other.open = false;
+          }
+        });
+      }
+      byId("filters").addEventListener("keydown", (event) => {
+        const open = event.target.closest(".choice-filter details[open]");
+        if (event.key === "Escape" && open) {
+          open.open = false;
+          open.querySelector("summary").focus();
+        }
+      });
+      byId("missing-serial-filter").onchange = () => {
+        byId("serial-filter").disabled = byId("missing-serial-filter").checked;
+        showPendingFilters();
+      };
+      byId("load-models").onclick = loadModelList;
+      byId("type-filter").onchange = () => {
+        byId("custom-filter").value = "";
+        refreshCustomFilter();
+        refreshModelFilter();
+        if (!appliedFilters) rebuildTable();
+      };
+      byId("custom-filter").onchange = () => { refreshCustomFilterValue(true); showPendingFilters(); };
+      more.onclick = () => listDevices(false);
+      byId("add-type-form").onsubmit = addType;
+      byId("add-field-form").onsubmit = addField;
+      byId("field-device-type").onchange = refreshFieldManager;
+      byId("rename-type").onclick = () => {
+        const type = byId("field-device-type").value;
+        const name = window.prompt("Device type name", typeSetup.get(type)?.Name ?? type);
+        if (name !== null) editType({ Name: name.trim() });
+      };
+      byId("restore-type").onclick = () => editType({ Archived: false });
+      byId("resume-field-delete").onclick = () => withSetup(() => finishFieldDeletion(byId("field-device-type").value));
+      byId("manage-location").onchange = refreshLocationManager;
+      byId("restore-location").onclick = restoreLocation;
+      byId("add-filter-location").onclick = () => openLocationDialog("location-filter");
+      byId("add-device-location").onclick = () => openLocationDialog("location");
+      byId("location-form").onsubmit = saveLocation;
+      byId("cancel-location").onclick = () => locationDialog.close();
+      locationDialog.addEventListener("cancel", (event) => {
+        if (locationSavePending) event.preventDefault();
+      });
+      byId("add").onclick = () => openForm(null, byId("type-filter").value);
+      byId("cancel").onclick = () => { form.hidden = true; editing = copying = null; };
+      byId("device-type").onchange = () => {
+        const type = byId("device-type").value;
+        syncForm();
+        renderCustomFields(type);
+      };
+      byId("status").onchange = syncForm;
+      form.onsubmit = saveDevice;
+
+      const importDialog = byId("import-dialog");
+      let importBook = null;
+      let importReader = null;
+      let importReady = null;
+      let importBusy = false;
+      let importHeaders = [];
+
+      function importOptions() {
+        const type = byId("import-type").value;
+        const fields = typeSetup.get(type)?.Fields ?? [];
+        const mappings = importFields.filter(([key]) => type === "Computers" || !key.startsWith("Warranty"));
+        if (!requiresSerial(type)) mappings.push(["ImportReference", "Import reference", ["import reference"]]);
+        if (type === "Scanners") mappings.push(["Connection", "Connection", ["connection", "connection type"]]);
+        fields.forEach((field, index) => {
+          if (!field.Archived && !field.Deleted && !isLegacyConnection(type, field)) mappings.push(["custom-" + index, field.Name, [importKey(field.Name)]]);
+        });
+        return { type, fields, mappings };
+      }
+
+      function updateImportButtons() {
+        byId("preview-import").disabled = importBusy || !importHeaders.length;
+        byId("save-import").disabled = importBusy || !importReady?.rows.length;
+        byId("import-sheet").disabled = importBusy || !importBook;
+        for (const id of ["import-file", "import-type", "import-header", "import-mapping", "close-import"]) {
+          byId(id).disabled = importBusy;
+        }
+      }
+
+      function clearImportPreview() {
+        importReady = null;
+        byId("import-rows").replaceChildren();
+        byId("import-errors").replaceChildren();
+        byId("import-errors").hidden = true;
+        byId("import-preview").hidden = true;
+        byId("import-message").textContent = "";
+        updateImportButtons();
+      }
+
+      function openImport() {
+        if (setupBusy || pendingSave) return;
+        importBook = null;
+        importHeaders = [];
+        byId("import-file").value = "";
+        byId("import-sheet").replaceChildren();
+        byId("import-mapping").hidden = true;
+        const target = byId("import-type");
+        target.replaceChildren();
+        for (const option of byId("type-filter").options) target.append(new Option(option.textContent, option.value));
+        target.value = byId("type-filter").value;
+        const locations = byId("import-location");
+        locations.replaceChildren(new Option("Select a location", ""));
+        for (const option of byId("location").options) {
+          if (option.value && !archivedLocations.has(option.value)) locations.append(new Option(option.textContent, option.value));
+        }
+        locations.value = singleFilterChoice("location-filter");
+        byId("import-status").value = singleFilterChoice("status-filter");
+        clearImportPreview();
+        importDialog.showModal();
+      }
+
+      function selectedSheet() {
+        return importBook?.Sheets[byId("import-sheet").value];
+      }
+
+      function sheetColumns(sheet, row) {
+        if (!sheet?.["!ref"]) return [];
+        const range = importReader.utils.decode_range(sheet["!ref"]);
+        if (row < range.s.r || row > range.e.r) return [];
+        const columns = [];
+        for (let column = range.s.c; column <= range.e.c; column++) {
+          const label = importText(sheet[importReader.utils.encode_cell({ r: row, c: column })]);
+          if (label) columns.push({ column, label, key: importKey(label) });
+        }
+        return columns;
+      }
+
+      function guessSheetHeader() {
+        const sheet = selectedSheet();
+        const range = sheet?.["!ref"] ? importReader.utils.decode_range(sheet["!ref"]) : null;
+        const first = range?.s.r ?? 0;
+        let row = first;
+        for (let candidate = first; candidate <= Math.min(first + 19, range?.e.r ?? first); candidate++) {
+          const headers = sheetColumns(sheet, candidate);
+          if (importFields.slice(0, 2).every(([, , aliases]) => headers.some(({ key }) => aliases.includes(key)))) {
+            row = candidate;
+            break;
+          }
+        }
+        byId("import-header").value = row + 1;
+      }
+
+      function refreshImportMappings() {
+        clearImportPreview();
+        const mapping = byId("import-columns");
+        mapping.replaceChildren();
+        const row = Number(byId("import-header").value) - 1;
+        importHeaders = Number.isInteger(row) && row >= 0 ? sheetColumns(selectedSheet(), row) : [];
+        const show = importHeaders.length > 0;
+        byId("import-mapping").hidden = !show;
+        const { type, mappings } = importOptions();
+        byId("import-reference-help").hidden = requiresSerial(type);
+        for (const [key, title, aliases] of mappings) {
+          const label = document.createElement("label");
+          label.textContent = title;
+          const select = document.createElement("select");
+          select.id = "import-column-" + key;
+          select.append(new Option("No column", ""));
+          for (const { column, label: caption } of importHeaders) {
+            select.append(new Option(importReader.utils.encode_col(column) + " · " + caption, String(column)));
+          }
+          select.value = String(importHeaders.find(({ key }) => aliases.includes(key))?.column ?? "");
+          select.onchange = clearImportPreview;
+          label.append(select);
+          mapping.append(label);
+        }
+        if (importBook && !show) byId("import-message").textContent = "Choose the row that contains the column headings.";
+        updateImportButtons();
+      }
+
+      async function readImportFile() {
+        importBook = null;
+        importHeaders = [];
+        byId("import-mapping").hidden = true;
+        byId("import-sheet").replaceChildren();
+        clearImportPreview();
+        const file = byId("import-file").files[0];
+        if (!file) return;
+        if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+          byId("import-message").textContent = "Choose an .xlsx, .xls, or .csv file.";
+          return;
+        }
+        importBusy = true;
+        updateImportButtons();
+        try {
+          importReader = await spreadsheetReader();
+          importBook = importReader.read(await file.arrayBuffer(), { type: "array", raw: true });
+          if (!importBook.SheetNames.length) throw new Error("This workbook has no worksheets.");
+          const select = byId("import-sheet");
+          for (const name of importBook.SheetNames) select.append(new Option(name, name));
+          select.value = importBook.SheetNames.find((name) => importKey(name) === importKey(byId("import-type").value))
+            ?? importBook.SheetNames[0];
+          guessSheetHeader();
+          refreshImportMappings();
+        } catch (error) {
+          importBook = null;
+          byId("import-message").textContent = "Could not open the spreadsheet. " + errorMessage(error);
+        } finally {
+          importBusy = false;
+          updateImportButtons();
+        }
+      }
+
+      function changeImportSheet() {
+        try {
+          const name = byId("import-sheet").value;
+          const match = [...byId("import-type").options].find((option) => importKey(option.textContent) === importKey(name));
+          if (match) byId("import-type").value = match.value;
+          guessSheetHeader();
+          refreshImportMappings();
+        } catch (error) { byId("import-message").textContent = errorMessage(error); }
+      }
+
+      function importRows(sheet, headers, headerRow) {
+        const rows = new Map();
+        const keys = new Map(headers.map(([key, column]) => [column, key]));
+        for (const address of Object.keys(sheet)) {
+          if (!/^[A-Z]+[1-9]\d*$/.test(address)) continue;
+          const { r, c } = importReader.utils.decode_cell(address);
+          if (r <= headerRow || !keys.has(c)) continue;
+          const cell = sheet[address];
+          if (cell.v == null || (typeof cell.v === "string" && cell.v.trim() === "")) continue;
+          if (!rows.has(r)) rows.set(r, {});
+          rows.get(r)[keys.get(c)] = cell;
+        }
+        return [...rows].sort(([a], [b]) => a - b);
+      }
+
+      function showImportPreview(rows, issues, skipped = 0) {
+        const table = byId("import-rows");
+        const errors = byId("import-errors");
+        table.replaceChildren();
+        errors.replaceChildren();
+        const { type, fields } = importOptions();
+        const columns = [
+          ["Row", (row) => row.row],
+          ["Serial", (row) => row.serial || "(missing)"],
+          ["Model", (row) => row.model],
+          ["Location", (row) => row.location],
+          ["Status", (row) => statuses[row.status]]
+        ];
+        if (rows.some((row) => row.retired)) columns.push(["Decommissioned", (row) => row.retired]);
+        if (type === "Computers" && rows.some((row) => row.start || row.end)) {
+          columns.push(["Warranty start", (row) => row.start], ["Warranty end", (row) => row.end]);
+        }
+        if (type === "Scanners") columns.push(["Connection", (row) => row.connection]);
+        if (rows.some((row) => row.custom.some((value) => value !== null))) {
+          columns.push(["Additional fields", (row) => row.custom.flatMap((value, index) => value === null ? []
+            : [fields[index].Name + ": " + (typeof value === "boolean" ? (value ? "Yes" : "No") : value)]).join(" · ")]);
+        }
+        byId("import-preview-columns").replaceChildren(...columns.map(([name]) => {
+          const header = document.createElement("th");
+          header.scope = "col";
+          header.textContent = name;
+          return header;
+        }));
+        for (const row of rows.slice(0, 20)) {
+          const tr = table.insertRow();
+          for (const [, value] of columns) tr.insertCell().textContent = value(row) || "—";
+        }
+        for (const issue of issues) {
+          const item = document.createElement("li");
+          item.textContent = "Row " + issue.row + ". " + issue.message;
+          errors.append(item);
+        }
+        byId("import-preview").hidden = !rows.length;
+        errors.hidden = !issues.length;
+        byId("import-message").textContent = rows.length + " ready, " + skipped + " duplicates skipped, "
+          + (issues.length - skipped) + " invalid." + (rows.length > 20 ? " Showing the first 20 ready rows." : "");
+      }
+
+      async function previewImport() {
+        if (importBusy || !importBook) return;
+        clearImportPreview();
+        importBusy = true;
+        updateImportButtons();
+        byId("import-message").textContent = "Validating rows and checking for duplicates…";
+        try {
+          const { type, fields, mappings } = importOptions();
+          const selected = mappings.flatMap(([key]) => {
+            const value = byId("import-column-" + key).value;
+            return value === "" ? [] : [[key, Number(value)]];
+          });
+          const selectedKeys = new Set(selected.map(([key]) => key));
+          if (!selectedKeys.has("Model") || (requiresSerial(type) ? !selectedKeys.has("Serial")
+            : !selectedKeys.has("Serial") && !selectedKeys.has("ImportReference"))) {
+            throw new Error(requiresSerial(type) ? "Match the Serial number and Model columns."
+              : "Match Model and either Serial number or Import reference.");
+          }
+          if (new Set(selected.map(([, column]) => column)).size < selected.length) {
+            throw new Error("Each spreadsheet column can be matched to one inventory field.");
+          }
+          const options = {
+            type, fields, defaultLocation: byId("import-location").value, defaultStatus: byId("import-status").value,
+            decodeDate: importReader.SSF.parse_date_code,
+            date1904: Boolean(importBook.Workbook?.WBProps?.date1904),
+            locations: [...byId("import-location").options].map((option) => option.value)
+          };
+          const rows = [], issues = [];
+          const seen = new Set();
+          let skipped = 0;
+          for (const [index, cells] of importRows(selectedSheet(), selected, Number(byId("import-header").value) - 1)) {
+            const row = index + 1;
+            try {
+              const fields = readSpreadsheetRow(cells, options);
+              const key = importDocumentId(fields);
+              if (seen.has(key)) {
+                issues.push({ row, message: "Duplicate serial number or import reference in the spreadsheet." });
+                skipped++;
+              } else {
+                seen.add(key);
+                rows.push({ row, ...fields });
+              }
+            } catch (error) { issues.push({ row, message: error.message }); }
+          }
+          const existing = new Set();
+          const serials = [...new Set(rows.flatMap(({ serial }) => serial ? [serial, serial.toUpperCase(), serial.toLowerCase()] : []))];
+          for (let offset = 0; offset < serials.length; offset += 30) {
+            const page = await fs.getDocsFromServer(fs.query(deviceCollection(type),
+              fs.where("Serial", "in", serials.slice(offset, offset + 30))));
+            for (const record of page.docs) existing.add(record.data().Serial.toUpperCase());
+          }
+          const references = rows.filter((row) => row.importReference).map(importDocumentId);
+          for (let offset = 0; offset < references.length; offset += 30) {
+            const page = await fs.getDocsFromServer(fs.query(deviceCollection(type),
+              fs.where(fs.documentId(), "in", references.slice(offset, offset + 30))));
+            for (const record of page.docs) existing.add(record.id);
+          }
+          const ready = rows.filter((row) => {
+            if (!existing.has(row.serial ? row.serial.toUpperCase() : importDocumentId(row))) return true;
+            issues.push({ row: row.row, message: "This serial number or import reference already exists in inventory." });
+            skipped++;
+            return false;
+          });
+          issues.sort((a, b) => a.row - b.row);
+          importReady = { type, rows: ready, revision: typeSetup.get(type)?.SchemaRevision ?? 0 };
+          showImportPreview(ready, issues, skipped);
+        } catch (error) { byId("import-message").textContent = errorMessage(error); }
+        finally {
+          importBusy = false;
+          updateImportButtons();
+        }
+      }
+
+      function importedDocument(row, type, revision) {
+        const date = (value) => value ? fs.Timestamp.fromDate(new Date(value + "T12:00:00Z")) : null;
+        const data = {
+          Serial: row.serial, Model: row.model, Location: row.location, Status: row.status,
+          "Decommissioned Date": date(row.retired), LastUpdated: fs.serverTimestamp()
+        };
+        if (type === "Computers") {
+          data["Warranty Start"] = date(row.start);
+          data["Warranty End"] = date(row.end);
+        }
+        if (type === "Scanners") data.Connection = row.connection;
+        if (row.custom.length) {
+          data.Custom = row.custom;
+          data.CustomRevision = revision;
+        }
+        return data;
+      }
+
+      async function saveImport() {
+        if (importBusy || !importReady?.rows.length) return;
+        const { type, rows, revision } = importReady;
+        if (!window.confirm("Import up to " + rows.length + " new records into " + (typeSetup.get(type)?.Name ?? type) + "?")) return;
+        importBusy = true;
+        updateImportButtons();
+        byId("sign-out").disabled = true;
+        const devices = deviceCollection(type);
+        const newLocations = new Set();
+        const newModels = new Set();
+        let added = 0, skipped = 0, processed = 0, failure;
+        try {
+          while (processed < rows.length) {
+            const batch = rows.slice(processed, processed + 5);
+            const inserted = await fs.runTransaction(db, async (transaction) => {
+              const refs = batch.map((row) => fs.doc(devices, importDocumentId(row)));
+              const current = await Promise.all(refs.map((ref) => transaction.get(ref)));
+              const claims = await Promise.all(batch.map((row) => row.serial && !requiresSerial(type)
+                ? transaction.get(serialClaim(type, row.serial)) : null));
+              return batch.filter((row, index) => {
+                if (current[index].exists() || claims[index]?.exists()) return false;
+                transaction.set(refs[index], importedDocument(row, type, revision));
+                return true;
+              });
+            });
+            for (const row of inserted) {
+              if (!defaultLocations.includes(row.location) && !sharedLocations.has(row.location)) newLocations.add(row.location);
+              seenLocations.add(row.location);
+              newModels.add(row.model);
+            }
+            added += inserted.length;
+            skipped += batch.length - inserted.length;
+            processed += batch.length;
+            byId("import-message").textContent = "Processed " + processed + " of " + rows.length + " rows…";
+          }
+        } catch (error) { failure = error; }
+
+        let locationFailures = 0;
+        for (const name of newLocations) {
+          try {
+            await fs.setDoc(locationCatalog, { names: fs.arrayUnion(name) }, { merge: true });
+            sharedLocations.add(name);
+          } catch { locationFailures++; }
+        }
+        if (auth.currentUser) cacheSharedLocations(auth.currentUser);
+        refreshLocations();
+        refreshLocationManager();
+        if (added) {
+          updateModelList(type, newModels);
+          clearResults();
+        }
+        importReady = null;
+        const summary = added + " added, " + skipped + " skipped during saving."
+          + (failure ? " " + (rows.length - processed) + " remaining. " + errorMessage(failure) + " Preview again to retry." : "")
+          + (locationFailures ? " " + locationFailures + " locations could not be added to the shared location list." : "");
+        byId("import-message").textContent = summary;
+        byId("import-preview").hidden = true;
+        importBusy = false;
+        byId("sign-out").disabled = false;
+        updateImportButtons();
+      }
+
+      byId("open-import").onclick = openImport;
+      byId("import-file").onchange = readImportFile;
+      byId("import-sheet").onchange = changeImportSheet;
+      byId("import-header").onchange = refreshImportMappings;
+      byId("import-type").onchange = refreshImportMappings;
+      byId("import-location").onchange = clearImportPreview;
+      byId("import-status").onchange = clearImportPreview;
+      byId("preview-import").onclick = previewImport;
+      byId("save-import").onclick = saveImport;
+      byId("close-import").onclick = () => importDialog.close();
+      importDialog.addEventListener("cancel", (event) => { if (importBusy) event.preventDefault(); });
+
+      let sessionRequest = 0;
+
+      async function showSession(user) {
+        const request = ++sessionRequest;
+        if (importDialog.open) importDialog.close();
+        importBook = null;
+        importHeaders = [];
+        clearImportPreview();
+        sharedLocations.clear();
+        seenLocations.clear();
+        archivedLocations.clear();
+        modelLists.clear();
+        modelLoads.clear();
+        modelMessages.clear();
+        typeSetup.clear();
+        canManage = false;
+        clearFilterChoices("location-filter");
+        clearFilterChoices("status-filter");
+        clearFilterChoices("model-filter");
+        byId("location").value = "";
+        if (locationDialog.open) locationDialog.close();
+        refreshLocations();
+        refreshTypes();
+        refreshModelFilter();
+        clearResults();
+        form.hidden = true;
+        editing = copying = null;
+        inventory.hidden = true;
+        byId("add-type-form").hidden = true;
+        byId("add-field-form").hidden = true;
+        byId("management").hidden = true;
+        byId("password-sign-in").hidden = Boolean(user);
+        byId("sign-in-help").hidden = Boolean(user);
+        byId("sign-out").hidden = !user;
+        byId("identity").textContent = user?.email ?? "";
+
+        if (!user) {
+          report("");
+          return;
+        }
+
+        report("Checking inventory access…");
+        try {
+          const token = await user.getIdTokenResult();
+          if (request !== sessionRequest) return;
+          if (token.signInProvider !== "password") {
+            report("Sign out, then sign in with your approved work email and password.", true);
+            return;
+          }
+
+          const membership = (await fs.getDocFromServer(fs.doc(db, "InventoryMembers", user.uid))).data();
+          if (request !== sessionRequest) return;
+          if (!membership || membership.email !== user.email || !(user.emailVerified || membership.provisioned === true)) {
+            report("This account has not been approved for inventory. Contact your inventory administrator.", true);
+            return;
+          }
+
+          try {
+            const cached = JSON.parse(localStorage.getItem(typeCacheKey(user)));
+            for (const [id, setup] of Array.isArray(cached) ? cached : []) typeSetup.set(id, setup);
+            mergeSharedLocations(JSON.parse(localStorage.getItem(locationCacheKey(user))));
+          } catch { /* The user can load current settings when needed. */ }
+          const settings = await Promise.allSettled([readTypeSetup(user), readSharedLocations(user)]);
+          if (request !== sessionRequest) return;
+          canManage = membership.role === "admin";
+          refreshTypes();
+          refreshModelFilter();
+          refreshCustomFilter();
+          refreshLocationManager();
+          refreshFieldManager();
+          rebuildTable();
+          byId("add-type-form").hidden = !canManage;
+          byId("add-field-form").hidden = !canManage;
+          byId("management").hidden = !canManage;
+          inventory.hidden = false;
+          report(settings.some(({ status }) => status === "rejected")
+            ? "Some inventory settings could not load. Refresh to retry." : "");
+        } catch (error) {
+          if (request === sessionRequest) report(errorMessage(error), true);
+        }
+      }
+
+      authSdk.onAuthStateChanged(auth, showSession, (error) => report(errorMessage(error), true));
+    }
+    start().catch((error) => report(errorMessage(error), true));
+  </script>
+</body>
+</html>
