@@ -1624,6 +1624,10 @@
           { field: "Status", values: filters.statuses }
         ].filter(({ values }) => values.length && values.length <= 30)
           .sort((a, b) => a.values.length - b.values.length);
+        const warrantyGroups = [];
+        if (filters.missingWarrantyStart) warrantyGroups.push({ field: "Warranty Start", values: [null] });
+        if (filters.missingWarrantyEnd) warrantyGroups.push({ field: "Warranty End", values: [null] });
+        groups.unshift(...warrantyGroups);
         if (hasSerial) groups.unshift({ field: "Serial", values: [filters.serial] });
         const constraints = [];
         let alternatives = 1;
@@ -1634,14 +1638,15 @@
           alternatives = next;
         }
         return {
-          clauses: customValue !== null && !hasSerial ? [fs.where("Custom", "array-contains", customValue)] : constraints,
+          clauses: customValue !== null && !hasSerial && !warrantyGroups.length
+            ? [fs.where("Custom", "array-contains", customValue)] : constraints,
           matches(data) {
             return (!filters.statuses.length || filters.statuses.includes(data.Status))
               && (!filters.models.length || filters.models.includes(data.Model))
               && (!filters.locations.length || filters.locations.includes(displayLocation(data.Location)))
               && (!hasSerial || data.Serial === filters.serial)
-              && (!filters.missingWarrantyStart || !dateInputValue(data["Warranty Start"]))
-              && (!filters.missingWarrantyEnd || !dateInputValue(data["Warranty End"]))
+              && (!filters.missingWarrantyStart || data["Warranty Start"] === null)
+              && (!filters.missingWarrantyEnd || data["Warranty End"] === null)
               && (customValue === null || data.Custom?.[filters.customIndex] === customValue);
           }
         };
