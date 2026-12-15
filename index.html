@@ -155,14 +155,17 @@
     #device-fields .location-control label { flex: 1 1 8rem; }
     #form-status:empty, #message:empty, #setup-status:empty, #location-message:empty, #import-message:empty { margin: 0; }
     #form-status, #message, #setup-status, #location-message, #import-message { margin: .75rem 0; }
-    #message[data-error] { color: var(--danger); }
+    #message[data-error], #form-status[data-error] { color: var(--danger); }
+    #device-save-result:empty { margin: 0; }
     .results-toolbar { align-items: start; margin-bottom: .65rem; color: var(--muted); }
     #filter-changes { font-size: .9375rem; }
     summary { width: fit-content; cursor: pointer; font-weight: 600; color: var(--text); padding: .4rem .25rem; }
     #column-panel[open] { flex: 1 0 100%; }
     #column-panel[open] p { margin: .5rem 0; }
-    #management { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: .65rem; }
-    #management form { margin-top: .8rem; }
+    #management, #account-management { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: .65rem; }
+    #management form, #account-management form { margin-top: .8rem; }
+    #sign-up-help { flex-basis: 100%; }
+    #invite-result label { flex: 1; min-width: 14rem; }
     .table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: .4rem; }
     #device-table:not(:has(#results tr)) { display: none; }
     table { width: 100%; border-collapse: collapse; }
@@ -237,6 +240,18 @@
     <label>Password <input id="sign-in-password" type="password" autocomplete="current-password" required></label>
     <button class="primary" type="submit" id="password-submit">Sign in</button>
   </form>
+  <button type="button" id="show-sign-up" hidden>Create an account</button>
+  <form class="row" id="sign-up" aria-describedby="sign-up-help" hidden>
+    <p id="sign-up-help" class="help-text">Enter the work email your invitation was issued to.</p>
+    <label>Work email <input id="sign-up-email" type="email" maxlength="254" autocomplete="username" required></label>
+    <label>Password <input id="sign-up-password" type="password" minlength="6" autocomplete="new-password" required></label>
+    <button type="submit" id="sign-up-submit">Create account</button>
+    <button type="button" id="show-sign-in">Back to sign in</button>
+  </form>
+  <div id="activate-account" class="actions" hidden>
+    <button type="button" id="activate-invitation">Activate inventory access</button>
+    <button type="button" id="send-verification">Send verification email</button>
+  </div>
   <p id="message" role="status" aria-live="polite">Connecting to Firebase…</p>
 
   <main id="inventory" hidden>
@@ -251,7 +266,7 @@
 
       <form id="device" hidden>
         <fieldset id="device-fields">
-          <legend id="form-title">Add device</legend>
+          <legend id="form-title" tabindex="-1">Add device</legend>
           <div class="row">
             <label>Device type
               <select id="device-type">
@@ -298,6 +313,7 @@
         </fieldset>
       </form>
 
+      <p id="device-save-result" role="status" tabindex="-1"></p>
       <form class="filter-panel" id="filters" aria-label="Filter devices">
         <div class="row filter-fields">
           <label>Device type
@@ -380,6 +396,20 @@
       </div>
       <button type="button" id="more" hidden>Load more devices</button>
     </section>
+
+    <details id="account-management" hidden>
+      <summary>Invite an editor</summary>
+      <form id="invite-form" class="row">
+        <label>Work email <input id="invite-email" type="email" maxlength="254" required></label>
+        <button id="make-invite" type="submit">Create invitation link</button>
+      </form>
+      <p class="help-text">Send the link to the new hire. It expires after 7 days and works once.</p>
+      <div id="invite-result" class="row" hidden>
+        <label>Invitation link <input id="invite-link" type="url" readonly></label>
+        <button id="copy-invite" type="button">Copy link</button>
+      </div>
+      <p id="invite-status" role="status"></p>
+    </details>
 
     <details id="management" hidden>
       <summary>Manage device types and fields</summary>
@@ -509,6 +539,7 @@
 
     const sortText = new Intl.Collator("en", { sensitivity: "base", numeric: true });
     let pendingSave = false;
+    let openingEdit = null;
 
     function report(text, isError = false) {
       message.textContent = text;
@@ -523,6 +554,11 @@
           return "This site is not an authorized Firebase Authentication domain. Check the setup instructions.";
         case "auth/operation-not-allowed":
           return "This sign-in method is not enabled for this Firebase project.";
+        case "auth/weak-password":
+        case "auth/password-does-not-meet-requirements":
+          return "Choose a stronger password and try again.";
+        case "auth/too-many-requests":
+          return "Too many attempts. Wait a few minutes and try again.";
         case "auth/invalid-credential":
           return "That email and password did not match. Contact your inventory administrator if you need a reset.";
         case "unavailable":
@@ -722,8 +758,11 @@
       return values.length === 1 ? values[0] : "";
     }
 
-    function openForm(snapshot, type, duplicate = false) {
+    function openForm(snapshot, type, duplicate = false, moveFocus = true) {
       if (pendingSave || !type) return;
+      openingEdit = null;
+      byId("device-fields").disabled = false;
+      byId("save").disabled = false;
       form.reset();
       editing = duplicate ? null : snapshot;
       copying = duplicate ? snapshot : null;
@@ -746,12 +785,16 @@
       byId("form-title").textContent = duplicate ? "Duplicate device" : editing ? "Edit device" : "Add device";
       byId("save").textContent = editing ? "Save changes" : "Save new device";
       byId("save-next").hidden = Boolean(editing);
+      byId("device-save-result").textContent = "";
       byId("form-status").textContent = "";
+      byId("form-status").removeAttribute("data-error");
       syncForm();
       renderCustomFields(type, data.Custom);
       form.hidden = false;
-      form.scrollIntoView({ block: "nearest" });
-      byId(editing ? "model" : "serial").focus();
+      if (moveFocus) {
+        form.scrollIntoView({ block: editing ? "start" : "nearest" });
+        byId(editing ? "form-title" : "serial").focus({ preventScroll: true });
+      }
     }
 
     const importFields = [
@@ -933,6 +976,9 @@
       const db = fs.getFirestore(app);
       const typeCatalog = fs.collection(db, "InventoryTypes");
       const locationCatalog = fs.doc(db, "InventorySettings", "locations");
+      const urlInvite = new URLSearchParams(location.hash.slice(1)).get("invite") ?? "";
+      let invitationId = /^[a-f0-9]{32}$/.test(urlInvite) ? urlInvite : "";
+      let initialSignUp = Boolean(invitationId);
       const locationDialog = byId("location-dialog");
       let locationTarget = "";
       let locationSavePending = false;
@@ -1164,23 +1210,31 @@
       }
 
       async function editInventoryDevice(snapshot, type) {
-        if (!pendingInventory.get(type)?.has(snapshot.id)) {
-          openForm(snapshot, type);
-          return;
-        }
-        const request = sessionRequest;
+        if (pendingSave) return;
+        openForm(snapshot, type);
+        if (!pendingInventory.get(type)?.has(snapshot.id)) return;
+
+        const operation = {};
+        openingEdit = operation;
+        byId("device-fields").disabled = true;
+        const note = byId("form-status");
+        note.textContent = "Loading the latest saved values…";
         try {
           const fresh = await fs.getDocFromServer(snapshot.ref);
-          if (request !== sessionRequest) return;
+          if (openingEdit !== operation) return;
           if (!fresh.exists()) {
             recordInventoryChange(type, snapshot.id, null);
             showDevicePage();
-            throw new Error("This device has been deleted.");
+            throw new Error("This item was deleted. Close the form to return to the list.");
           }
           recordInventoryChange(type, snapshot.id, fresh.data());
-          openForm(fresh, type);
+          openForm(fresh, type, false, false);
         } catch (error) {
-          if (request === sessionRequest) report(errorMessage(error), true);
+          if (openingEdit !== operation) return;
+          openingEdit = null;
+          byId("device-fields").disabled = false;
+          byId("save").disabled = true;
+          note.textContent = errorMessage(error) + " To try again, close the form and select Edit.";
         }
       }
 
@@ -1282,7 +1336,7 @@
 
       function addType(event) {
         event.preventDefault();
-      return withSetup(async () => {
+        return withSetup(async () => {
           const name = byId("new-type-name").value.trim();
           const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
           if (!name || !slug || collections.some((type) => type.toLowerCase() === slug)) {
@@ -2017,7 +2071,7 @@
 
       async function saveDevice(event) {
         event.preventDefault();
-        if (pendingSave || setupBusy) return;
+        if (pendingSave || setupBusy || openingEdit || byId("save").disabled) return;
         const type = byId("device-type").value;
         const serial = byId("serial").value.trim();
         const model = byId("model").value.trim();
@@ -2025,6 +2079,7 @@
         const status = byId("status").value;
         const addNext = !editing && event.submitter?.id === "save-next";
         const note = byId("form-status");
+        note.setAttribute("data-error", "");
         const builtIn = collections.includes(type);
         if ((!builtIn && !typeSetup.has(type)) || typeSetup.get(type)?.Archived || (requiresSerial(type) && !serial) || !model || !site || !Object.hasOwn(statuses, status)) {
           note.textContent = "Enter the device type, model, location, status, and serial number if required.";
@@ -2075,6 +2130,7 @@
         pendingSave = true;
         byId("device-fields").disabled = true;
         byId("sign-out").disabled = true;
+        note.removeAttribute("data-error");
         note.textContent = "Saving…";
         try {
           let savedRef, savedClaim;
@@ -2141,22 +2197,155 @@
           }
           refreshModelFilter();
           refreshInventoryControls();
-          report(wasEditing ? "Changes saved." : "Device added.");
           if (appliedFilters?.type === type) showDevicePage();
           else if (appliedFilters) clearResults();
+          const result = byId("device-save-result");
+          const summary = model + (wasEditing ? " updated." : " added.");
           if (addNext) {
             byId("serial").value = "";
-            note.textContent = "Saved. Enter the next serial number.";
+            if (type === miscellaneousType) {
+              byId("model").value = "";
+              renderCustomFields(type);
+            }
+            note.textContent = summary + (requiresSerial(type) ? " Enter the next serial number." : " Ready for the next item.");
+          } else {
+            const where = !appliedFilters ? " Select Apply filters to view the inventory."
+              : !deviceMatches(appliedFilters, savedData) ? " This item is outside your current filters."
+              : !listedDevices.some(({ id }) => id === savedRef.id) ? " This item is on a later results page." : "";
+            result.textContent = summary + where;
+            result.focus();
           }
         } catch (error) {
+          note.setAttribute("data-error", "");
           note.textContent = errorMessage(error);
         } finally {
           pendingSave = false;
           byId("device-fields").disabled = false;
           byId("sign-out").disabled = false;
-          if (addNext && !form.hidden && !byId("serial").value) byId("serial").focus();
+          if (addNext && !form.hidden && !byId("serial").value) {
+            byId(type === miscellaneousType ? "model" : "serial").focus();
+          }
         }
       }
+
+      function showAccountForm(signUp) {
+        byId("password-sign-in").hidden = signUp;
+        byId("sign-in-help").hidden = signUp;
+        byId("show-sign-up").hidden = signUp || !invitationId;
+        byId("sign-up").hidden = !signUp;
+      }
+
+      byId("show-sign-up").onclick = () => {
+        byId("sign-up-email").value = byId("sign-in-email").value;
+        byId("sign-in-password").value = "";
+        showAccountForm(true);
+      };
+
+      byId("show-sign-in").onclick = () => {
+        byId("sign-in-email").value = byId("sign-up-email").value;
+        byId("sign-up-password").value = "";
+        showAccountForm(false);
+      };
+
+      byId("sign-up").onsubmit = async (event) => {
+        event.preventDefault();
+        if (!invitationId || auth.currentUser) return;
+        const submit = byId("sign-up-submit");
+        const password = byId("sign-up-password");
+        submit.disabled = true;
+        report("Creating your account…");
+        try {
+          const email = byId("sign-up-email").value.trim().toLowerCase();
+          const { user } = await authSdk.createUserWithEmailAndPassword(auth, email, password.value);
+          await authSdk.sendEmailVerification(user);
+        } catch (error) {
+          const exists = error.code === "auth/email-already-in-use";
+          if (exists) byId("show-sign-in").click();
+          report(exists ? "An account already exists for this email. Sign in to use the invitation."
+            : auth.currentUser ? "Account created. Use Send verification email to try again."
+            : errorMessage(error), true);
+        } finally {
+          password.value = "";
+          submit.disabled = false;
+        }
+      };
+
+      byId("send-verification").onclick = async (event) => {
+        const user = auth.currentUser;
+        if (!user) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await authSdk.sendEmailVerification(user);
+          if (user === auth.currentUser) report("Verification email sent. Open the email, then return here and select Activate inventory access.");
+        } catch (error) {
+          if (user === auth.currentUser) report(errorMessage(error), true);
+        } finally { button.disabled = false; }
+      };
+
+      byId("activate-invitation").onclick = async (event) => {
+        const user = auth.currentUser;
+        if (!user || !invitationId) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        report("Checking your invitation…");
+        try {
+          await authSdk.reload(user);
+          if (user !== auth.currentUser) return;
+          if (!user.emailVerified) throw new Error("Verify your email first. Open the email, then return here and try again.");
+          await user.getIdToken(true);
+          if (user !== auth.currentUser) return;
+          const batch = fs.writeBatch(db);
+          batch.set(fs.doc(db, "InventoryMembers", user.uid), {
+            email: user.email, role: "editor", provisioned: false, inviteId: invitationId
+          });
+          batch.update(fs.doc(db, "InventoryInvites", invitationId), {
+            acceptedBy: user.uid, acceptedAt: fs.serverTimestamp()
+          });
+          await batch.commit();
+          if (user === auth.currentUser) await showSession(user);
+        } catch (error) {
+          if (user !== auth.currentUser) return;
+          report(["permission-denied", "not-found"].includes(error.code)
+            ? "This invitation may have expired, already been used, or been issued to a different email. Ask your inventory admin for help."
+            : errorMessage(error), true);
+        } finally { button.disabled = false; }
+      };
+
+      byId("invite-form").onsubmit = async (event) => {
+        event.preventDefault();
+        if (!canManage) return;
+        const user = auth.currentUser;
+        const button = byId("make-invite");
+        const email = byId("invite-email").value.trim().toLowerCase();
+        const note = byId("invite-status");
+        button.disabled = true;
+        byId("invite-result").hidden = true;
+        note.textContent = "Creating invitation…";
+        try {
+          const id = crypto.randomUUID().replaceAll("-", "");
+          await fs.setDoc(fs.doc(db, "InventoryInvites", id), { email, createdAt: fs.serverTimestamp() });
+          if (user !== auth.currentUser) return;
+          const link = new URL(location.href);
+          link.hash = "invite=" + id;
+          byId("invite-link").value = link.href;
+          byId("invite-result").hidden = false;
+          note.textContent = "Invitation created for " + email + ".";
+        } catch (error) {
+          if (user === auth.currentUser) note.textContent = errorMessage(error);
+        } finally { button.disabled = false; }
+      };
+
+      byId("copy-invite").onclick = async () => {
+        const link = byId("invite-link");
+        try {
+          await navigator.clipboard.writeText(link.value);
+          byId("invite-status").textContent = "Invitation link copied.";
+        } catch {
+          link.select();
+          byId("invite-status").textContent = "Copy the selected invitation link.";
+        }
+      };
 
       byId("password-sign-in").onsubmit = async (event) => {
         event.preventDefault();
@@ -2266,6 +2455,21 @@
         renderCustomFields(type);
       };
       byId("status").onchange = syncForm;
+      form.addEventListener("input", () => {
+        const note = byId("form-status");
+        if (note.hasAttribute("data-error")) {
+          note.textContent = "";
+          note.removeAttribute("data-error");
+        }
+      });
+      form.addEventListener("invalid", (event) => {
+        const firstInvalid = [...form.elements].find((field) => field.willValidate && !field.validity.valid);
+        if (event.target !== firstInvalid) return;
+        const label = firstInvalid.labels?.[0]?.textContent.trim().split("\n")[0] || firstInvalid.name;
+        const note = byId("form-status");
+        note.setAttribute("data-error", "");
+        note.textContent = label ? label + ". " + firstInvalid.validationMessage : firstInvalid.validationMessage;
+      }, true);
       form.onsubmit = saveDevice;
 
       const importDialog = byId("import-dialog");
@@ -2688,18 +2892,30 @@
         refreshModelFilter();
         refreshWarrantyFilters();
         clearResults();
+        byId("device-save-result").textContent = "";
         form.hidden = true;
+        openingEdit = null;
         editing = copying = null;
         inventory.hidden = true;
         byId("add-type-form").hidden = true;
         byId("add-field-form").hidden = true;
         byId("management").hidden = true;
-        byId("password-sign-in").hidden = Boolean(user);
-        byId("sign-in-help").hidden = Boolean(user);
+        byId("password-sign-in").hidden = true;
+        byId("sign-in-help").hidden = true;
+        byId("show-sign-up").hidden = true;
+        byId("sign-up").hidden = true;
+        byId("activate-account").hidden = true;
+        byId("account-management").hidden = true;
+        byId("invite-result").hidden = true;
+        byId("invite-form").reset();
+        byId("invite-link").value = "";
+        byId("invite-status").textContent = "";
         byId("sign-out").hidden = !user;
         byId("identity").textContent = user?.email ?? "";
 
         if (!user) {
+          showAccountForm(initialSignUp);
+          initialSignUp = false;
           report("");
           return;
         }
@@ -2716,8 +2932,25 @@
           const membership = (await fs.getDocFromServer(fs.doc(db, "InventoryMembers", user.uid))).data();
           if (request !== sessionRequest) return;
           if (!membership || membership.email !== user.email || !(user.emailVerified || membership.provisioned === true)) {
-            report("This account has not been approved for inventory. Contact your inventory administrator.", true);
+            if (invitationId && !membership) {
+              byId("activate-account").hidden = false;
+              byId("send-verification").hidden = user.emailVerified;
+              report(user.emailVerified ? "Select Activate inventory access to use your invitation."
+                : "Check your email for a verification link, then return here and select Activate inventory access.");
+            } else {
+              report("This account has not been approved for inventory. Contact your inventory administrator.", true);
+            }
             return;
+          }
+          if (!["admin", "editor"].includes(membership.role ?? "editor")) {
+            report("This account does not have an inventory role. Contact your inventory administrator.");
+            return;
+          }
+          if (invitationId) {
+            const url = new URL(location.href);
+            url.hash = "";
+            history.replaceState(null, "", url);
+            invitationId = "";
           }
 
           try {
@@ -2743,6 +2976,7 @@
           byId("add-type-form").hidden = !canManage;
           byId("add-field-form").hidden = !canManage;
           byId("management").hidden = !canManage;
+          byId("account-management").hidden = !canManage;
           inventory.hidden = false;
           report(settings.some(({ status }) => status === "rejected")
             ? "Some inventory settings could not load. Refresh to retry." : "");
