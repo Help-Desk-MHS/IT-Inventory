@@ -772,7 +772,7 @@
       byId("serial").readOnly = Boolean(editing && data.Serial);
       byId("serial").value = duplicate ? "" : data.Serial ?? "";
       byId("model").value = data.Model ?? "";
-      byId("connection").value = scannerConnection(data);
+      byId("connection").value = type === "Scanners" ? scannerConnection(data) : "Unknown";
       if (typeof data.Location === "string" && data.Location) {
         seenLocations.add(displayLocation(data.Location));
         refreshLocations();
@@ -848,7 +848,7 @@
       const index = (typeSetup.get("Scanners")?.Fields ?? []).findIndex((field) =>
         !field.Deleted && !field.Archived && isLegacyConnection("Scanners", field));
       const saved = data.Connection ?? data.Custom?.[index] ?? "";
-      return connectionLabels[importKey(saved)] ?? "Unknown";
+      return typeof saved === "string" ? (connectionLabels[importKey(saved)] ?? "Unknown") : "Unknown";
     }
 
     function requiresSerial(type) {
