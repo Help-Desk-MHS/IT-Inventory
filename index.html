@@ -95,7 +95,7 @@
       margin: 0 0 1rem;
     }
     .filter-fields { flex: 1 1 100%; margin: 0; align-items: start; }
-    .filter-fields > .serial-check {
+    .serial-check {
       display: flex;
       align-items: center;
       gap: .45rem;
@@ -139,8 +139,6 @@
     .filter-choices input { flex: 0 0 auto; }
     .filter-choices button { width: 100%; margin-bottom: .2rem; }
     .filter-choices p { padding: 0 .35rem; }
-    .filter-status { flex-basis: 100%; color: var(--muted); font-size: .9375rem; }
-    .filter-status:empty { display: none; }
     #device, #password-sign-in { margin-bottom: 1rem; }
     fieldset {
       min-width: 0;
@@ -349,8 +347,17 @@
           <button class="primary" type="submit">Apply filters</button>
           <p class="help-text">Pick any number of models, locations, or statuses.</p>
         </div>
-        <p id="model-list-status" class="filter-status" role="status"></p>
       </form>
+      <div class="filter-actions" style="margin-bottom:.85rem">
+        <button type="button" id="refresh-inventory">Load devices</button>
+        <span id="inventory-sync-status" class="help-text" role="status"></span>
+        <details>
+          <summary>Browser cache</summary>
+          <label class="serial-check"><input id="remember-inventory" type="checkbox"> Remember inventory on this browser</label>
+          <p class="help-text">Use on trusted workstations. Turning it off clears saved inventory for your account.</p>
+          <button type="button" id="reload-inventory" disabled>Reload this type from Firestore</button>
+        </details>
+      </div>
       <div class="results-toolbar">
         <div>
           <p id="list-status" role="status">Apply filters to load devices.</p>
@@ -494,7 +501,7 @@
     let canManage = false;
     let appliedFilters = null;
     let searchState = null;
-    let sortCache = null;
+
     const sortText = new Intl.Collator("en", { sensitivity: "base", numeric: true });
     let pendingSave = false;
 
@@ -911,9 +918,248 @@
         return collections.includes(type) ? fs.collection(db, type) : fs.collection(db, "InventoryTypes", type, "Devices");
       }
 
-      const modelLists = new Map();
-      const modelLoads = new Map();
-      const modelMessages = new Map();
+      const inventoryCache = new Map();
+      const inventorySyncs = new Map();
+      const pendingInventory = new Map();
+      const cacheDateFields = ["LastUpdated", "Warranty Start", "Warranty End", "Decommissioned Date"];
+      let cacheDatabase;
+      let cacheWrites = Promise.resolve();
+      let inventoryAccount = null;
+      let rememberInventory = false;
+      let localSequence = 0;
+
+      function deletedDevices(type) {
+        return fs.collection(db, "InventoryTypes", type, "DeletedDevices");
+      }
+
+      function packDate(value) {
+        return value instanceof fs.Timestamp ? [value.seconds, value.nanoseconds] : null;
+      }
+
+      function unpackDate(value) {
+        return Array.isArray(value) ? new fs.Timestamp(...value) : null;
+      }
+
+      function compareDates(a, b) {
+        const left = a instanceof fs.Timestamp, right = b instanceof fs.Timestamp;
+        if (!left || !right) return Number(left) - Number(right);
+        return a.seconds - b.seconds || a.nanoseconds - b.nanoseconds;
+      }
+
+      function cacheFields(data, encode) {
+        const fields = { ...data };
+        for (const name of cacheDateFields) {
+          if (encode && fields[name] instanceof fs.Timestamp) fields[name] = packDate(fields[name]);
+          if (!encode && Array.isArray(fields[name])) fields[name] = unpackDate(fields[name]);
+        }
+        return fields;
+      }
+
+      function openInventoryCache() {
+        return cacheDatabase ??= new Promise((resolve, reject) => {
+          const request = indexedDB.open("it-inventory-" + firebaseConfig.projectId, 1);
+          request.onupgradeneeded = () => {
+            request.result.createObjectStore("accounts");
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        }).catch((error) => { cacheDatabase = null; throw error; });
+      }
+
+      async function cacheAccount(uid, operation = "get", data) {
+        const database = await openInventoryCache();
+        return new Promise((resolve, reject) => {
+          const transaction = database.transaction("accounts", operation === "get" ? "readonly" : "readwrite");
+          const store = transaction.objectStore("accounts");
+          const write = operation === "put" || operation === "enable";
+          const request = store[write ? "get" : operation](uid);
+          if (write) request.onsuccess = () => {
+            if (operation === "put" && !Array.isArray(request.result)) return;
+            const entries = new Map((request.result ?? []).map((entry) => [entry[0], entry]));
+            for (const entry of data) {
+              if (!entries.has(entry[0]) || entries.get(entry[0])[3] <= entry[3]) entries.set(entry[0], entry);
+            }
+            store.put([...entries.values()], uid);
+          };
+          transaction.oncomplete = () => resolve(request.result);
+          transaction.onabort = transaction.onerror = () => reject(transaction.error || request.error);
+        });
+      }
+
+      function saveInventoryCache(onlyType = null, enable = false) {
+        const user = inventoryAccount;
+        if (!user || !rememberInventory) return Promise.resolve();
+        const data = [...inventoryCache].filter(([type]) => !onlyType || onlyType === type).map(([type, entry]) => [
+          type, [...entry.devices].map(([id, value]) => [id, cacheFields(value, true)]),
+          packDate(entry.checkpoint), entry.syncedAt
+        ]);
+        cacheWrites = cacheWrites.catch(() => {}).then(() => cacheAccount(user.uid, enable ? "enable" : "put", data));
+        return cacheWrites;
+      }
+
+      async function restoreInventoryCache(user, request) {
+        await cacheWrites.catch(() => {});
+        const saved = await cacheAccount(user.uid);
+        if (request !== sessionRequest || !Array.isArray(saved)) return;
+        const types = new Set([...collections, ...typeSetup.keys()]);
+        for (const [type, records, checkpoint, syncedAt] of saved) {
+          if (!types.has(type) || !Array.isArray(records) || !Array.isArray(checkpoint)) continue;
+          inventoryCache.set(type, {
+            devices: new Map(records.map(([id, value]) => [id, cacheFields(value, false)])),
+            checkpoint: unpackDate(checkpoint), syncedAt
+          });
+        }
+        rememberInventory = true;
+        byId("remember-inventory").checked = true;
+      }
+
+      function localInventory(type) {
+        const entry = inventoryCache.get(type);
+        if (!entry) return null;
+        const pending = pendingInventory.get(type);
+        if (!pending?.size) return entry.devices;
+        const merged = new Map(entry.devices);
+        for (const [id, change] of pending) {
+          if (change.data) merged.set(id, change.data);
+          else merged.delete(id);
+        }
+        return merged;
+      }
+
+      function recordInventoryChange(type, id, data) {
+        if (!inventoryCache.has(type) && !inventorySyncs.has(type)) return;
+        if (!pendingInventory.has(type)) pendingInventory.set(type, new Map());
+        pendingInventory.get(type).set(id, { data, sequence: ++localSequence });
+      }
+
+      function observeInventoryLocations(type) {
+        for (const data of localInventory(type)?.values() ?? []) {
+          if (typeof data.Location === "string" && data.Location) seenLocations.add(displayLocation(data.Location));
+        }
+        refreshLocations();
+        refreshLocationManager();
+      }
+
+      function refreshInventoryControls() {
+        const type = byId("type-filter").value;
+        const entry = inventoryCache.get(type);
+        const syncing = inventorySyncs.has(type);
+        byId("refresh-inventory").textContent = syncing ? "Syncing…" : entry ? "Refresh devices" : "Load devices";
+        byId("refresh-inventory").disabled = syncing;
+        byId("reload-inventory").disabled = syncing || !entry;
+        byId("inventory-sync-status").textContent = entry
+          ? "Last synced " + new Date(entry.syncedAt).toLocaleString()
+          : "This device type has not been loaded on this browser.";
+      }
+
+      async function readInventoryCheckpoint(user, type) {
+        const collection = deviceCollection(type);
+        const root = "projects/" + firebaseConfig.projectId + "/databases/(default)/documents";
+        const parent = collection.parent ? "/" + collection.parent.path : "";
+        const marker = root + "/" + collection.path + "/sync-probe-" + crypto.randomUUID();
+        // A no-match query supplies a server read time without writing a sync document.
+        const response = await fetch("https://firestore.googleapis.com/v1/" + root + parent + ":runQuery", {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + await user.getIdToken(), "Content-Type": "application/json" },
+          body: JSON.stringify({ structuredQuery: {
+            from: [{ collectionId: collection.id }],
+            where: { fieldFilter: { field: { fieldPath: "__name__" }, op: "EQUAL", value: { referenceValue: marker } } },
+            limit: 1
+          } })
+        });
+        if (!response.ok) throw new Error("Could not obtain a Firestore sync checkpoint (HTTP " + response.status + ").");
+        const rows = await response.json();
+        const time = rows.at(-1)?.readTime?.match(/^(.*?)(?:\.(\d{1,9}))?Z$/);
+        if (!time) throw new Error("Firestore did not return a sync checkpoint.");
+        return new fs.Timestamp(Date.parse(time[1] + "Z") / 1000, Number((time[2] ?? "").padEnd(9, "0")));
+      }
+
+      function newerDocuments(collection, field, since) {
+        const boundary = new fs.Timestamp(since.seconds, Math.floor(since.nanoseconds / 1e6) * 1e6);
+        return fs.getDocsFromServer(fs.query(collection, fs.where(field, ">=", boundary)));
+      }
+
+      function syncInventory(type, reload = false, sharedCheckpoint = null) {
+        if (inventorySyncs.has(type)) return inventorySyncs.get(type);
+        const user = inventoryAccount;
+        const request = sessionRequest;
+        const sequence = localSequence;
+        const previous = reload ? null : inventoryCache.get(type);
+        const read = async () => {
+          const checkpoint = await (sharedCheckpoint ?? readInventoryCheckpoint(user, type));
+          if (inventoryAccount !== user || request !== sessionRequest) return;
+          const [rows, removed] = previous ? await Promise.all([
+            newerDocuments(deviceCollection(type), "LastUpdated", previous.checkpoint),
+            newerDocuments(deletedDevices(type), "DeletedAt", previous.checkpoint)
+          ]) : [await fs.getDocsFromServer(deviceCollection(type)), null];
+          if (inventoryAccount !== user || request !== sessionRequest) return;
+          const entry = {
+            devices: new Map(previous?.devices),
+            checkpoint, syncedAt: Date.now()
+          };
+          for (const row of rows.docs) entry.devices.set(row.id, row.data());
+          for (const row of removed?.docs ?? []) {
+            if (compareDates(row.data().DeletedAt, entry.devices.get(row.id)?.LastUpdated) >= 0) {
+              entry.devices.delete(row.id);
+            }
+          }
+          inventoryCache.set(type, entry);
+          const pending = pendingInventory.get(type);
+          for (const [id, change] of pending ?? []) {
+            if (change.sequence <= sequence) pending.delete(id);
+          }
+          observeInventoryLocations(type);
+          if (type === byId("type-filter").value) refreshModelFilter();
+          if (appliedFilters?.type === type) showDevicePage();
+          void saveInventoryCache(type).catch(() => {
+            if (request === sessionRequest) report("Could not save inventory on this browser.", true);
+          });
+        };
+        const task = read().finally(() => {
+          if (inventorySyncs.get(type) !== task) return;
+          inventorySyncs.delete(type);
+          refreshInventoryControls();
+          if (type === byId("type-filter").value) refreshModelFilter();
+        });
+        inventorySyncs.set(type, task);
+        refreshInventoryControls();
+        if (type === byId("type-filter").value) refreshModelFilter();
+        return task;
+      }
+
+      async function refreshInventory(type, reload = false, sharedCheckpoint = null) {
+        const request = sessionRequest;
+        try { await syncInventory(type, reload, sharedCheckpoint); }
+        catch (error) {
+          if (request === sessionRequest && inventoryAccount) report("Could not sync " + (typeSetup.get(type)?.Name ?? type) + ". " + errorMessage(error), true);
+        }
+      }
+
+      function rowSnapshot(type, id, data) {
+        return { id, ref: fs.doc(deviceCollection(type), id), data: () => data };
+      }
+
+      async function editInventoryDevice(snapshot, type) {
+        if (!pendingInventory.get(type)?.has(snapshot.id)) {
+          openForm(snapshot, type);
+          return;
+        }
+        const request = sessionRequest;
+        try {
+          const fresh = await fs.getDocFromServer(snapshot.ref);
+          if (request !== sessionRequest) return;
+          if (!fresh.exists()) {
+            recordInventoryChange(type, snapshot.id, null);
+            showDevicePage();
+            throw new Error("This device has been deleted.");
+          }
+          recordInventoryChange(type, snapshot.id, fresh.data());
+          openForm(fresh, type);
+        } catch (error) {
+          if (request === sessionRequest) report(errorMessage(error), true);
+        }
+      }
+
       let modelFilterType = "";
 
       function serialClaim(type, serial) {
@@ -933,59 +1179,17 @@
         const selected = sameType ? checkedFilters("model-filter") : [];
         if (!sameType) byId("model-choice-search").value = "";
         modelFilterType = type;
-        const models = modelLists.get(type);
-        const loading = modelLoads.has(type);
+        const devices = localInventory(type);
+        const loading = inventorySyncs.has(type);
         const button = byId("load-models");
-        const options = [...(models ?? [])].sort(sortText.compare).map((model) => [model, model]);
-        renderFilterChoices("model-filter", options, selected, "Select Load models to see choices.");
+        const models = new Set([...(devices?.values() ?? [])].map((data) => data.Model)
+          .filter((model) => typeof model === "string" && model.trim()));
+        const options = [...models].sort(sortText.compare).map((model) => [model, model]);
+        renderFilterChoices("model-filter", options, selected, devices ? "No models found." : "Load devices to see model choices.");
+        button.hidden = Boolean(devices);
         button.disabled = !type || loading;
-        button.textContent = loading ? "Loading models…" : models ? "Refresh models" : "Load models";
-        byId("model-list-status").textContent = modelMessages.get(type) ?? "";
+        button.textContent = "Load devices for models";
         showPendingFilters();
-      }
-
-      async function loadModelList() {
-        const type = byId("type-filter").value;
-        if (!type || modelLoads.has(type)) return;
-        const request = {};
-        modelLoads.set(type, request);
-        modelMessages.delete(type);
-        refreshModelFilter();
-        const models = new Set();
-        const collection = deviceCollection(type);
-        let previous;
-        try {
-          while (modelLoads.get(type) === request) {
-            const constraints = [fs.orderBy("Model")];
-            // A field-value cursor skips all records with the preceding model.
-            if (previous !== undefined) constraints.push(fs.startAfter(previous));
-            constraints.push(fs.limit(1));
-            const page = await fs.getDocsFromServer(fs.query(collection, ...constraints));
-            if (modelLoads.get(type) !== request) return;
-            if (page.empty) break;
-            previous = page.docs[0].data().Model;
-            if (typeof previous === "string" && previous.trim()) models.add(previous);
-          }
-          if (modelLoads.get(type) !== request) return;
-          modelLists.set(type, models);
-          modelMessages.set(type, models.size ? models.size + (models.size === 1 ? " model loaded." : " models loaded.") : "No models found.");
-        } catch (error) {
-          if (modelLoads.get(type) === request) modelMessages.set(type, "Could not load models. " + errorMessage(error));
-        } finally {
-          if (modelLoads.get(type) === request) {
-            modelLoads.delete(type);
-            if (byId("type-filter").value === type) refreshModelFilter();
-          }
-        }
-      }
-
-      function updateModelList(type, added = [], mayRemove = false) {
-        modelLoads.delete(type);
-        modelMessages.delete(type);
-        if (mayRemove) modelLists.delete(type);
-        const cached = modelLists.get(type);
-        if (cached) for (const model of added) cached.add(model);
-        if (byId("type-filter").value === type) refreshModelFilter();
       }
 
       let setupBusy = false;
@@ -1275,7 +1479,6 @@
       function clearResults() {
         appliedFilters = null;
         searchState = null;
-        sortCache = null;
         listedDevices = [];
         results.replaceChildren();
         more.hidden = true;
@@ -1568,7 +1771,7 @@
           }
           const actions = row.insertCell();
           actions.className = "device-row-actions";
-          actions.append(actionButton("Edit", () => openForm(snapshot, type)),
+          actions.append(actionButton("Edit", () => editInventoryDevice(snapshot, type)),
             actionButton("Duplicate", () => openForm(snapshot, type, true)));
           if (canManage) {
             actions.append(actionButton("Delete device", () => deleteDevice(snapshot, type)));
@@ -1587,22 +1790,18 @@
           await fs.runTransaction(db, async (transaction) => {
             const current = await transaction.get(snapshot.ref);
             if (!current.exists()) return;
+            transaction.set(fs.doc(deletedDevices(type), snapshot.id), { DeletedAt: fs.serverTimestamp() });
             const claim = current.data().SerialClaim;
             if (claim) transaction.delete(fs.doc(db, "InventoryTypes", type, "SerialClaims", claim));
             transaction.delete(snapshot.ref);
           });
-          if (modelLists.get(type)?.has(device.Model) || modelLoads.has(type)) updateModelList(type, [], true);
+          recordInventoryChange(type, snapshot.id, null);
+          refreshModelFilter();
           if (editing?.id === snapshot.id) {
             editing = copying = null;
             form.hidden = true;
           }
-          if (appliedFilters?.type === type) {
-            listedDevices = listedDevices.filter((device) => device.id !== snapshot.id);
-            if (searchState) searchState.buffer = searchState.buffer.filter((device) => device.id !== snapshot.id);
-            if (sortCache) sortCache.rows = sortCache.rows.filter((device) => device.id !== snapshot.id);
-          }
-          rebuildTable();
-          byId("list-status").textContent = listedDevices.length + " shown";
+          if (appliedFilters?.type === type) showDevicePage();
           report("Device deleted.");
         } catch (error) {
           report(errorMessage(error), true);
@@ -1611,70 +1810,18 @@
         }
       }
 
-      function searchGroups(filters) {
-        const customField = typeSetup.get(filters.type)?.Fields[filters.customIndex];
-        const customValue = customField && !customField.Deleted && filters.customValue !== ""
-          ? typedValue(filters.customValue, customField.Format) : null;
-        const locations = filters.locations.includes("Dermott Clinic")
-          ? [...filters.locations, previousDermottName] : filters.locations;
-        const hasSerial = filters.missingSerial || Boolean(filters.serial);
-        const groups = [
-          { field: "Model", values: filters.models },
-          { field: "Location", values: locations },
-          { field: "Status", values: filters.statuses }
-        ].filter(({ values }) => values.length && values.length <= 30)
-          .sort((a, b) => a.values.length - b.values.length);
-        const warrantyGroups = [];
-        if (filters.missingWarrantyStart) warrantyGroups.push({ field: "Warranty Start", values: [null] });
-        if (filters.missingWarrantyEnd) warrantyGroups.push({ field: "Warranty End", values: [null] });
-        groups.unshift(...warrantyGroups);
-        if (hasSerial) groups.unshift({ field: "Serial", values: [filters.serial] });
-        const constraints = [];
-        let alternatives = 1;
-        for (const { field, values } of groups) {
-          const next = alternatives * values.length;
-          if (next > 30 || next * (constraints.length + 2) > 100) continue;
-          constraints.push(fs.where(field, values.length === 1 ? "==" : "in", values.length === 1 ? values[0] : values));
-          alternatives = next;
-        }
-        return {
-          clauses: customValue !== null && !hasSerial && !warrantyGroups.length
-            ? [fs.where("Custom", "array-contains", customValue)] : constraints,
-          matches(data) {
-            return (!filters.statuses.length || filters.statuses.includes(data.Status))
-              && (!filters.models.length || filters.models.includes(data.Model))
-              && (!filters.locations.length || filters.locations.includes(displayLocation(data.Location)))
-              && (!hasSerial || data.Serial === filters.serial)
-              && (!filters.missingWarrantyStart || data["Warranty Start"] === null)
-              && (!filters.missingWarrantyEnd || data["Warranty End"] === null)
-              && (customValue === null || data.Custom?.[filters.customIndex] === customValue);
-          }
-        };
-      }
-
-      function makeSearchState(sort) {
-        return { sort, ...searchGroups(appliedFilters), cursor: null, exhausted: false, buffer: [], loading: false };
-      }
-
-      async function readDevicePage(state, size) {
-        const options = [fs.orderBy(fs.documentId())];
-        if (state.cursor) options.push(fs.startAfter(state.cursor));
-        options.push(fs.limit(size));
-        const collection = deviceCollection(appliedFilters.type);
-        let page;
-        try {
-          page = await fs.getDocsFromServer(fs.query(collection, ...state.clauses, ...options));
-        } catch (error) {
-          if (searchState !== state || state.clauses.length < 2
-              || !["failed-precondition", "invalid-argument"].includes(error.code)) throw error;
-          // Retain the most selective available filter if Firestore needs another index.
-          state.clauses = state.clauses.slice(0, 1);
-          page = await fs.getDocsFromServer(fs.query(collection, ...state.clauses, ...options));
-        }
-        if (searchState !== state) return;
-        state.cursor = page.docs.at(-1) ?? state.cursor;
-        state.exhausted = page.size < size;
-        state.buffer.push(...page.docs.filter((snapshot) => state.matches(snapshot.data())));
+      function deviceMatches(filters, data) {
+        const field = typeSetup.get(filters.type)?.Fields[filters.customIndex];
+        const customValue = field && !field.Deleted && filters.customValue !== ""
+          ? typedValue(filters.customValue, field.Format) : null;
+        return (!filters.statuses.length || filters.statuses.includes(data.Status))
+          && (!filters.models.length || filters.models.includes(data.Model))
+          && (!filters.locations.length || filters.locations.includes(displayLocation(data.Location)))
+          && (!filters.missingSerial || !data.Serial)
+          && (!filters.serial || data.Serial === filters.serial)
+          && (!filters.missingWarrantyStart || !dateInputValue(data["Warranty Start"]))
+          && (!filters.missingWarrantyEnd || !dateInputValue(data["Warranty End"]))
+          && (customValue === null || data.Custom?.[filters.customIndex] === customValue);
       }
 
       function compareDevices(left, right, getValue, direction) {
@@ -1693,86 +1840,59 @@
         for (const menu of document.querySelectorAll(".choice-filter details[open]")) menu.open = false;
       }
 
-      async function sortDevices(key, direction) {
-        if (!appliedFilters) return;
-        const old = searchState;
-        const state = makeSearchState({ key, direction });
-        if (old && !old.sort) {
-          state.cursor = old.cursor;
-          state.clauses = old.clauses;
-          state.exhausted = old.exhausted;
-          state.buffer = [...listedDevices, ...old.buffer];
+      function sortDevices(key, direction) {
+        if (!appliedFilters || !searchState) return;
+        searchState.sort = { key, direction };
+        searchState.limit = pageSize;
+        showDevicePage(key);
+      }
+
+      function showDevicePage(focusColumn = "") {
+        const state = searchState;
+        const filters = appliedFilters;
+        if (!state || !filters) return;
+        const devices = localInventory(filters.type);
+        if (!devices) return;
+        const matches = [...devices].filter(([, data]) => deviceMatches(filters, data))
+          .map(([id, data]) => rowSnapshot(filters.type, id, data));
+        const getValue = state.sort && columnsFor(filters.type).find(([key]) => key === state.sort.key)?.[2];
+        matches.sort(getValue
+          ? (a, b) => compareDevices(a, b, getValue, state.sort.direction)
+          : (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+        listedDevices = matches.slice(0, state.limit);
+        rebuildTable();
+        if (focusColumn) byId("device-columns").querySelector('[data-sort="' + focusColumn + '"]')?.focus({ preventScroll: true });
+        more.textContent = "Load more devices";
+        more.hidden = matches.length <= state.limit;
+        byId("list-status").textContent = listedDevices.length ? listedDevices.length + " shown" : "No matching devices.";
+        showPendingFilters();
+      }
+
+      async function listDevices(reset = true) {
+        if (!reset) {
+          if (!searchState || more.disabled) return;
+          searchState.limit += pageSize;
+          showDevicePage();
+          return;
         }
-        searchState = state;
+        const filters = selectedFilters();
+        const sort = filters.type === appliedFilters?.type ? searchState?.sort : null;
+        appliedFilters = filters;
+        const state = searchState = { sort, limit: pageSize };
         listedDevices = [];
-        closeFilterChoices();
-        await showDevicePage(state, key);
-      }
-
-      async function showDevicePage(state, focusColumn = "") {
-        if (!state || state.loading) return;
-        state.loading = true;
         more.hidden = true;
-        const status = byId("list-status");
-        status.textContent = state.sort && !state.sorted ? "Sorting matching devices…" : "Loading…";
-        try {
-          if (state.sort && !state.sorted) {
-            if (sortCache?.filters === appliedFilters) {
-              state.buffer = [...sortCache.rows];
-              state.exhausted = true;
-            }
-            while (!state.exhausted && searchState === state) await readDevicePage(state, 250);
-            if (searchState !== state) return;
-            sortCache = { filters: appliedFilters, rows: [...state.buffer] };
-            const getValue = columnsFor(appliedFilters.type).find(([key]) => key === state.sort.key)?.[2];
-            if (getValue) state.buffer.sort((left, right) => compareDevices(left, right, getValue, state.sort.direction));
-            state.sorted = true;
-          }
-          while (state.buffer.length < pageSize && !state.exhausted && searchState === state) {
-            await readDevicePage(state, pageSize);
-          }
-          if (searchState !== state) return;
-          const next = state.buffer.splice(0, pageSize);
-          for (const snapshot of next) {
-            const name = snapshot.data().Location;
-            if (typeof name === "string" && name) seenLocations.add(displayLocation(name));
-          }
-          refreshLocations();
-          refreshLocationManager();
-          listedDevices.push(...next);
-          rebuildTable();
-          if (focusColumn) byId("device-columns").querySelector('[data-sort="' + focusColumn + '"]')?.focus({ preventScroll: true });
-          more.textContent = "Load more devices";
-          more.hidden = state.exhausted && !state.buffer.length;
-          status.textContent = listedDevices.length ? listedDevices.length + " shown" : "No matching devices.";
-        } catch (error) {
-          if (searchState !== state) return;
-          more.textContent = "Retry loading devices";
-          more.hidden = false;
-          status.textContent = errorMessage(error);
-        } finally {
-          if (searchState === state) {
-            state.loading = false;
-            showPendingFilters();
+        rebuildTable();
+        closeFilterChoices();
+        showPendingFilters();
+        if (!inventoryCache.has(filters.type)) {
+          byId("list-status").textContent = "Loading this device type from Firestore…";
+          try { await syncInventory(filters.type); }
+          catch (error) {
+            if (searchState === state) byId("list-status").textContent = errorMessage(error);
+            return;
           }
         }
-      }
-
-      function listDevices(reset = true) {
-        if (reset) {
-          const selected = selectedFilters();
-          const sameType = selected.type === appliedFilters?.type;
-          const previousSort = sameType ? searchState?.sort : null;
-          const sort = previousSort && columnsFor(selected.type).some(([key]) => key === previousSort.key) ? previousSort : null;
-          appliedFilters = selected;
-          sortCache = null;
-          listedDevices = [];
-          searchState = makeSearchState(sort);
-          rebuildTable();
-          closeFilterChoices();
-        }
-        if (!reset && more.disabled) return;
-        return showDevicePage(searchState);
+        if (searchState === state) showDevicePage();
       }
 
       function readDate(inputId, fieldName) {
@@ -1845,7 +1965,15 @@
         byId("sign-out").disabled = true;
         note.textContent = "Saving…";
         try {
+          let savedRef, savedClaim;
+          const baseline = editing?.data() ?? {};
+          const assertCurrent = (document) => {
+            if (!document.exists() || compareDates(document.data().LastUpdated, baseline.LastUpdated) !== 0) {
+              throw new Error("This device changed. Refresh devices before editing it again.");
+            }
+          };
           if (editing && serial && !editing.data().Serial) {
+            savedRef = editing.ref;
             await checkExistingSerial(type, serial);
             const canonical = fs.doc(deviceCollection(type), serialDocumentId(serial));
             const claim = serialClaim(type, serial);
@@ -1853,20 +1981,27 @@
               const [current, occupied, reservation] = await Promise.all([
                 transaction.get(editing.ref), transaction.get(canonical), transaction.get(claim)
               ]);
-              if (!current.exists() || current.data().Serial) throw new Error("This device has changed. Reload it and try again.");
+              assertCurrent(current);
+              if (current.data().Serial) throw new Error("This device has changed. Refresh devices and try again.");
               if (occupied.exists() || reservation.exists()) throw new Error("A device with this serial number already exists in that collection.");
               transaction.set(claim, { Serial: serial, DeviceId: editing.id });
-              transaction.update(editing.ref, { ...fields, SerialClaim: claim.id });
+              transaction.update(savedRef, { ...fields, SerialClaim: claim.id });
             });
+            savedClaim = claim.id;
           } else if (editing) {
-            fields.Serial = editing.data().Serial;
-            await fs.updateDoc(editing.ref, fields);
+            savedRef = editing.ref;
+            fields.Serial = baseline.Serial;
+            await fs.runTransaction(db, async (transaction) => {
+              assertCurrent(await transaction.get(savedRef));
+              transaction.update(savedRef, fields);
+            });
           } else if (!serial) {
-            await fs.setDoc(fs.doc(deviceCollection(type)), fields);
+            savedRef = fs.doc(deviceCollection(type));
+            await fs.setDoc(savedRef, fields);
           } else {
             const devices = deviceCollection(type);
             await checkExistingSerial(type, serial);
-            const ref = fs.doc(devices, serialDocumentId(serial));
+            const ref = savedRef = fs.doc(devices, serialDocumentId(serial));
             await fs.runTransaction(db, async (transaction) => {
               const [current, claim] = await Promise.all([transaction.get(ref), requiresSerial(type) ? null : transaction.get(serialClaim(type, serial))]);
               if (current.exists() || claim?.exists()) {
@@ -1876,7 +2011,9 @@
             });
           }
           const wasEditing = Boolean(editing);
-          const priorModel = editing?.data().Model;
+          const savedData = { ...baseline, ...fields, LastUpdated: baseline.LastUpdated ?? null };
+          if (savedClaim) savedData.SerialClaim = savedClaim;
+          recordInventoryChange(type, savedRef.id, savedData);
           editing = null;
           if (!addNext) copying = null;
           form.hidden = !addNext;
@@ -1890,9 +2027,11 @@
             refreshCustomFilter();
             refreshWarrantyFilters();
           }
-          if (!wasEditing || priorModel !== model) updateModelList(type, [model], wasEditing);
+          refreshModelFilter();
+          refreshInventoryControls();
           report(wasEditing ? "Changes saved." : "Device added.");
-          clearResults();
+          if (appliedFilters?.type === type) showDevicePage();
+          else if (appliedFilters) clearResults();
           if (addNext) {
             byId("serial").value = "";
             note.textContent = "Saved. Enter the next serial number.";
@@ -1957,12 +2096,33 @@
         byId("serial-filter").disabled = byId("missing-serial-filter").checked;
         showPendingFilters();
       };
-      byId("load-models").onclick = loadModelList;
+      byId("load-models").onclick = () => refreshInventory(byId("type-filter").value);
+      byId("refresh-inventory").onclick = () => refreshInventory(byId("type-filter").value);
+      byId("reload-inventory").onclick = () => refreshInventory(byId("type-filter").value, true);
+      byId("remember-inventory").onchange = async (event) => {
+        const user = inventoryAccount;
+        if (!user) return;
+        const previous = rememberInventory;
+        rememberInventory = event.target.checked;
+        try {
+          if (rememberInventory) await saveInventoryCache(null, true);
+          else {
+            cacheWrites = cacheWrites.catch(() => {}).then(() => cacheAccount(user.uid, "delete"));
+            await cacheWrites;
+          }
+        } catch {
+          if (inventoryAccount !== user) return;
+          rememberInventory = previous;
+          event.target.checked = previous;
+          report("Could not change the saved inventory setting on this browser.", true);
+        }
+      };
       byId("type-filter").onchange = () => {
         byId("custom-filter").value = "";
         refreshCustomFilter();
         refreshModelFilter();
         refreshWarrantyFilters();
+        refreshInventoryControls();
         if (!appliedFilters) rebuildTable();
       };
       byId("custom-filter").onchange = () => { refreshCustomFilterValue(true); showPendingFilters(); };
@@ -2316,7 +2476,6 @@
         byId("sign-out").disabled = true;
         const devices = deviceCollection(type);
         const newLocations = new Set();
-        const newModels = new Set();
         let added = 0, skipped = 0, processed = 0, failure;
         try {
           while (processed < rows.length) {
@@ -2335,7 +2494,9 @@
             for (const row of inserted) {
               if (!defaultLocations.includes(row.location) && !sharedLocations.has(row.location)) newLocations.add(row.location);
               seenLocations.add(row.location);
-              newModels.add(row.model);
+              recordInventoryChange(type, importDocumentId(row), {
+                ...importedDocument(row, type, revision), LastUpdated: null
+              });
             }
             added += inserted.length;
             skipped += batch.length - inserted.length;
@@ -2355,8 +2516,8 @@
         refreshLocations();
         refreshLocationManager();
         if (added) {
-          updateModelList(type, newModels);
-          clearResults();
+          refreshModelFilter();
+          if (appliedFilters?.type === type) showDevicePage();
         }
         importReady = null;
         const summary = added + " added, " + skipped + " skipped during saving."
@@ -2392,9 +2553,13 @@
         sharedLocations.clear();
         seenLocations.clear();
         archivedLocations.clear();
-        modelLists.clear();
-        modelLoads.clear();
-        modelMessages.clear();
+        inventoryAccount = null;
+        rememberInventory = false;
+        byId("remember-inventory").checked = false;
+        inventoryCache.clear();
+        inventorySyncs.clear();
+        pendingInventory.clear();
+        refreshInventoryControls();
         typeSetup.clear();
         canManage = false;
         clearFilterChoices("location-filter");
@@ -2450,8 +2615,14 @@
           } catch { /* The user can load current settings when needed. */ }
           const settings = await Promise.allSettled([readTypeSetup(user), readSharedLocations(user)]);
           if (request !== sessionRequest) return;
+          inventoryAccount = user;
+          try { await restoreInventoryCache(user, request); }
+          catch { /* Inventory remains available for this session. */ }
+          if (request !== sessionRequest) return;
           canManage = membership.role === "admin";
           refreshTypes();
+          for (const type of inventoryCache.keys()) observeInventoryLocations(type);
+          refreshInventoryControls();
           refreshModelFilter();
           refreshCustomFilter();
           refreshLocationManager();
@@ -2463,6 +2634,11 @@
           inventory.hidden = false;
           report(settings.some(({ status }) => status === "rejected")
             ? "Some inventory settings could not load. Refresh to retry." : "");
+          const cachedTypes = [...inventoryCache.keys()];
+          if (cachedTypes.length) {
+            const checkpoint = readInventoryCheckpoint(user, cachedTypes[0]);
+            for (const type of cachedTypes) void refreshInventory(type, false, checkpoint);
+          }
         } catch (error) {
           if (request === sessionRequest) report(errorMessage(error), true);
         }
