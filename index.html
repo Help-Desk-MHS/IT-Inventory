@@ -110,6 +110,8 @@
     .touch-help { display: none; }
     #import-mapping .help-text { margin-bottom: .55rem; }
     .filter-fields > label { flex: 1 1 10.5rem; }
+    .stock-counter { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+    .stock-counter button { min-width: 2rem; min-height: 2rem; }
     #custom-filter-label, #custom-filter-value-label { max-width: 22rem; }
     .choice-filter { display: flex; flex: 1 1 11rem; flex-wrap: wrap; gap: .4rem; min-width: 0; align-items: start; }
     .choice-filter details { flex: 1 1 9rem; min-width: 0; }
@@ -396,6 +398,7 @@
             <option value="number">Number</option>
             <option value="date">Date</option>
             <option value="boolean">Yes or no</option>
+            <option value="counter" hidden disabled>Counter</option>
           </select>
         </label>
         <button type="submit" id="save-field">Add field</button>
@@ -475,7 +478,9 @@
     const byId = (id) => document.getElementById(id);
     const statuses = { in_use: "In use", in_storage: "In storage", decommissioned: "Decommissioned" };
     const collections = ["Computers", "Phones", "Scanners"];
-    const fieldFormats = { text: "Text", number: "Number", date: "Date", boolean: "Yes or no" };
+    const miscellaneousType = "custom_miscellaneous";
+    const maxCounter = 1e12;
+    const fieldFormats = { text: "Text", number: "Number", date: "Date", boolean: "Yes or no", counter: "Counter" };
     const builtInFields = ["serial", "serial number", "model", "location", "status", "decommissioned date", "warranty start", "warranty end", "lastupdated", "custom", "import reference"];
     const connectionLabels = { unknown: "Unknown", usb: "USB", networked: "Networked" };
     const typeSetup = new Map();
@@ -605,15 +610,14 @@
             control.append(option);
           }
         } else {
-          control.type = Format;
+          setCustomInputType(control, Format);
           if (Format === "text") control.maxLength = 300;
           if (Format === "date") {
             control.min = "1900-01-01";
             control.max = "9999-12-31";
           }
-          if (Format === "number") control.step = "any";
         }
-        control.value = values?.[index] ?? "";
+        control.value = values?.[index] ?? (Format === "counter" ? 0 : "");
         control.dataset.index = index;
         label.append(control);
         target.append(label);
@@ -853,6 +857,12 @@
         if (!value) return;
         switch (field.Format) {
           case "date": custom[index] = readDate("custom-" + index) || null; break;
+          case "counter": {
+            const count = Number(cell.t === "n" ? cell.v : value);
+            if (!validCounter(count)) throw new Error(field.Name + " needs a whole number from 0 to 1 trillion.");
+            custom[index] = count;
+            break;
+          }
           case "number": {
             const number = Number(cell.t === "n" ? cell.v : value);
             if (!Number.isFinite(number) || Math.abs(number) > 1e12) throw new Error(field.Name + " needs a valid number.");
@@ -1200,6 +1210,10 @@
       function refreshFieldManager() {
         showConfiguredFields();
         const type = byId("field-device-type").value;
+        const format = byId("new-field-format");
+        const counterOption = format.querySelector('option[value="counter"]');
+        counterOption.hidden = counterOption.disabled = type !== miscellaneousType;
+        if (counterOption.disabled && format.value === "counter") format.value = "text";
         const list = byId("configured-fields");
         list.replaceChildren();
         (typeSetup.get(type)?.Fields ?? []).forEach((field, index) => {
@@ -1281,7 +1295,8 @@
           const type = byId("field-device-type").value;
           const name = byId("new-field-name").value.trim();
           const format = byId("new-field-format").value;
-          if (!name || builtInFields.includes(name.toLowerCase()) || !Object.hasOwn(fieldFormats, format)) {
+          if (!name || builtInFields.includes(name.toLowerCase()) || !Object.hasOwn(fieldFormats, format)
+            || (format === "counter" && type !== miscellaneousType)) {
             throw new Error("Enter a field name different from the built-in fields, then choose its format.");
           }
           const ref = fs.doc(typeCatalog, type);
@@ -1631,16 +1646,29 @@
         if (field.Format === "boolean") {
           control.append(new Option("Choose", ""), new Option("Yes", "true"), new Option("No", "false"));
         } else {
-          control.type = field.Format;
-          if (field.Format === "number") control.step = "any";
+          setCustomInputType(control, field.Format);
         }
         control.value = previous;
         wrapper.append(control);
       }
 
+      function setCustomInputType(control, format) {
+        control.type = format === "counter" ? "number" : format;
+        if (format === "number") control.step = "any";
+        if (format === "counter") {
+          control.step = "1";
+          control.min = "0";
+          control.max = String(maxCounter);
+        }
+      }
+
+      function validCounter(value) {
+        return Number.isSafeInteger(value) && value >= 0 && value <= maxCounter;
+      }
+
       function typedValue(value, format) {
         if (value === "") return null;
-        if (format === "number") return Number(value);
+        if (format === "number" || format === "counter") return Number(value);
         if (format === "boolean") return value === "true";
         return value;
       }
@@ -1658,7 +1686,9 @@
           ["warranty-end", "Warranty ends", (data) => dateInputValue(data["Warranty End"])]);
         if (type === "Scanners") columns.push(["connection", "Connection", scannerConnection]);
         (typeSetup.get(type)?.Fields ?? []).forEach((field, index) => {
-          if (!field.Archived && !field.Deleted && !isLegacyConnection(type, field)) columns.push(["field-" + index, field.Name, (data) => data.Custom?.[index]]);
+          if (field.Archived || field.Deleted || isLegacyConnection(type, field)) return;
+          const counter = type === miscellaneousType && field.Format === "counter" ? index : null;
+          columns.push(["field-" + index, field.Name, (data) => data.Custom?.[index] ?? (counter === null ? null : 0), counter]);
         });
         return columns;
       }
@@ -1699,6 +1729,82 @@
           delete element.dataset.drop;
           moveColumn(type, layout, event.dataTransfer.getData("text/plain"), key);
         };
+      }
+
+      const counterSaves = new Set();
+
+      function counterControls(snapshot, index, caption, count) {
+        const controls = document.createElement("div");
+        controls.className = "stock-counter";
+        controls.dataset.record = snapshot.id;
+        controls.dataset.counter = index;
+        const quantity = document.createElement("span");
+        quantity.textContent = count;
+        const buttons = [-1, 1].map((delta) => {
+          const label = (delta < 0 ? "Decrease " : "Increase ") + caption + " for " + snapshot.data().Model;
+          const button = actionButton(delta < 0 ? "−" : "+", () => adjustCounter(snapshot, index, caption, delta));
+          button.dataset.delta = delta;
+          button.title = label;
+          button.setAttribute("aria-label", label);
+          button.disabled = counterSaves.has(sessionRequest + ":" + snapshot.id) || (delta < 0 ? count <= 0 : count >= maxCounter);
+          return button;
+        });
+        controls.append(buttons[0], quantity, buttons[1]);
+        return controls;
+      }
+
+      async function adjustCounter(snapshot, index, caption, delta) {
+        const request = sessionRequest;
+        const operation = request + ":" + snapshot.id;
+        if (counterSaves.has(operation)) return;
+        const schemaRevision = typeSetup.get(miscellaneousType)?.SchemaRevision ?? 0;
+        const controls = '.stock-counter[data-record="' + CSS.escape(snapshot.id) + '"]';
+        const original = results.querySelector(controls + '[data-counter="' + index + '"] [data-delta="' + delta + '"]');
+        const focused = document.activeElement === original;
+        counterSaves.add(operation);
+        for (const button of results.querySelectorAll(controls + " button")) button.disabled = true;
+        try {
+          const record = await fs.runTransaction(db, async (transaction) => {
+            const [device, type] = await Promise.all([
+              transaction.get(snapshot.ref), transaction.get(fs.doc(typeCatalog, miscellaneousType))
+            ]);
+            if (!device.exists()) throw new Error("This item was deleted. Refresh devices.");
+            const definition = type.data();
+            const field = definition?.Fields?.[index];
+            if (!field || field.Format !== "counter" || field.Deleted || field.Archived || field.Name !== caption
+              || definition.Archived || definition.PurgeId || (definition.SchemaRevision ?? 0) !== schemaRevision) {
+              throw new Error("This counter changed. Reload the page before adjusting it.");
+            }
+            const data = device.data();
+            const values = [...(data.Custom ?? [])];
+            const current = values[index] ?? 0;
+            const next = Math.min(maxCounter, Math.max(0, current + delta));
+            if (current === next) return data;
+            values[index] = next;
+            const fields = {
+              Custom: Array.from(values, (value) => value ?? null),
+              CustomRevision: schemaRevision
+            };
+            transaction.update(snapshot.ref, { ...fields, LastUpdated: fs.serverTimestamp() });
+            return { ...data, ...fields };
+          });
+          if (request !== sessionRequest) return;
+          recordInventoryChange(miscellaneousType, snapshot.id, record);
+          report(caption + " for " + record.Model + " is " + (record.Custom?.[index] ?? 0) + ".");
+        } catch (error) {
+          if (request === sessionRequest) report(errorMessage(error), true);
+        } finally {
+          counterSaves.delete(operation);
+          if (request === sessionRequest && appliedFilters?.type === miscellaneousType) {
+            showDevicePage();
+            if (focused) {
+              const rowCounter = controls + '[data-counter="' + index + '"]';
+              const nextButton = results.querySelector(rowCounter + ' [data-delta="' + delta + '"]:enabled')
+                ?? results.querySelector(rowCounter + " button:enabled");
+              nextButton?.focus({ preventScroll: true });
+            }
+          }
+        }
       }
 
       function rebuildTable() {
@@ -1764,9 +1870,14 @@
         for (const snapshot of listedDevices) {
           const data = snapshot.data();
           const row = results.insertRow();
-          for (const [, , getValue] of visible) {
+          for (const [, caption, getValue, counter] of visible) {
             const value = getValue(data);
-            row.insertCell().textContent = typeof value === "boolean" ? (value ? "Yes" : "No")
+            const cell = row.insertCell();
+            if (counter != null && inventoryAccount) {
+              cell.append(counterControls(snapshot, counter, caption, value));
+              continue;
+            }
+            cell.textContent = typeof value === "boolean" ? (value ? "Yes" : "No")
               : value === null || value === undefined || value === "" ? "—" : value;
           }
           const actions = row.insertCell();
@@ -1821,7 +1932,8 @@
           && (!filters.serial || data.Serial === filters.serial)
           && (!filters.missingWarrantyStart || !dateInputValue(data["Warranty Start"]))
           && (!filters.missingWarrantyEnd || !dateInputValue(data["Warranty End"]))
-          && (customValue === null || data.Custom?.[filters.customIndex] === customValue);
+          && (customValue === null
+            || (data.Custom?.[filters.customIndex] ?? (field.Format === "counter" ? 0 : null)) === customValue);
       }
 
       function compareDevices(left, right, getValue, direction) {
