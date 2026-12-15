@@ -587,6 +587,20 @@
       byId("resume-field-delete").hidden = !setup?.PurgeId;
     }
 
+    function setCustomInputType(control, format) {
+      control.type = format === "counter" ? "number" : format;
+      if (format === "number") control.step = "any";
+      if (format === "counter") {
+        control.step = "1";
+        control.min = "0";
+        control.max = String(maxCounter);
+      }
+    }
+
+    function validCounter(value) {
+      return Number.isSafeInteger(value) && value >= 0 && value <= maxCounter;
+    }
+
     function renderCustomFields(type, values = []) {
       const target = byId("custom-fields");
       target.replaceChildren();
@@ -1650,20 +1664,6 @@
         }
         control.value = previous;
         wrapper.append(control);
-      }
-
-      function setCustomInputType(control, format) {
-        control.type = format === "counter" ? "number" : format;
-        if (format === "number") control.step = "any";
-        if (format === "counter") {
-          control.step = "1";
-          control.min = "0";
-          control.max = String(maxCounter);
-        }
-      }
-
-      function validCounter(value) {
-        return Number.isSafeInteger(value) && value >= 0 && value <= maxCounter;
       }
 
       function typedValue(value, format) {
